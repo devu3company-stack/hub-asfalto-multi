@@ -62,6 +62,9 @@ export default function AutomacaoForm({ loja, marca, chave, ativo, config, padra
 
         {passos.map((p, i) => {
           const dias = p.esperaHoras >= 24 && p.esperaHoras % 24 === 0;
+          const minutos = !dias && p.esperaHoras > 0 && !Number.isInteger(p.esperaHoras);
+          const unidade = dias ? "dias" : minutos ? "minutos" : "horas";
+          const valor = dias ? p.esperaHoras / 24 : minutos ? Math.round(p.esperaHoras * 60) : p.esperaHoras;
           return (
             <fieldset key={`${versao}-${i}`} className="flex flex-col gap-3 p-4 rounded-xl bg-[#F8F7F6]">
               <legend className="font-display font-bold px-1">E-mail {i + 1}</legend>
@@ -69,9 +72,9 @@ export default function AutomacaoForm({ loja, marca, chave, ativo, config, padra
                 <div>
                   <label htmlFor={`p${i}_espera_${chave}`} className="label">{chave === "carrinho" ? "Enviar depois de abandonar" : chave === "poscompra" ? "Enviar depois da compra" : "Enviar depois de entrar na regra"}</label>
                   <div className="flex gap-2">
-                    <input id={`p${i}_espera_${chave}`} name={`p${i}_espera`} inputMode="numeric" defaultValue={dias ? p.esperaHoras / 24 : p.esperaHoras} className="input w-24" />
-                    <select name={`p${i}_unidade`} defaultValue={dias ? "dias" : "horas"} aria-label="Unidade" className="input w-28">
-                      <option value="horas">horas</option><option value="dias">dias</option>
+                    <input id={`p${i}_espera_${chave}`} name={`p${i}_espera`} inputMode="numeric" defaultValue={valor} className="input w-24" />
+                    <select name={`p${i}_unidade`} defaultValue={unidade} aria-label="Unidade" className="input w-28">
+                      <option value="minutos">minutos</option><option value="horas">horas</option><option value="dias">dias</option>
                     </select>
                   </div>
                 </div>

@@ -7,7 +7,7 @@ import { salvarContato } from "../email/contatos";
 import { buscar, lerArquivo } from "../manuais/index";
 import { garantirFunil, registrar } from "../crm";
 import { rascunhoIA, responderComIA, sendMessage } from "../whatsapp/service";
-import { GATILHOS, type Passo } from "./definicoes";
+import { GATILHOS, minutosCarrinho, type Passo } from "./definicoes";
 import { conexao as lerConexao, conexaoPara } from "../whatsapp/conexoes";
 
 /**
@@ -401,9 +401,9 @@ async function varrer() {
       }
     }
     if (a.gatilho === "carrinho.abandonado") {
-      const horas = Number(c.horas) || 2;
+      const minutos = minutosCarrinho(c);
       const K = schema.carrinhos;
-      const lista = await db.select().from(K).where(and(eq(K.recuperado, false), lt(K.updatedAt, new Date(Date.now() - horas * 3600_000)), gt(K.updatedAt, new Date(Date.now() - 7 * 86400_000)),
+      const lista = await db.select().from(K).where(and(eq(K.recuperado, false), lt(K.updatedAt, new Date(Date.now() - minutos * 60_000)), gt(K.updatedAt, new Date(Date.now() - 7 * 86400_000)),
         c.loja ? eq(K.loja, String(c.loja)) : undefined, or(sql`${K.telefone} is not null`, sql`${K.email} is not null`))).limit(200);
       for (const k of lista) await disparar1(a, { carrinhoId: k.id, nome: k.nome, telefone: k.telefone, email: k.email, linkCarrinho: k.url, valor: k.valor, loja: k.loja }, k.id);
     }

@@ -84,7 +84,8 @@ export async function aoPedido(loja: LojaId, p: Pedido) {
 async function rodarCarrinho(loja: LojaId) {
   const { ativo, config } = await lerAutomacao("carrinho", loja);
   if (!ativo || !config.passos.length) return;
-  const limite = new Date(Date.now() - config.passos[0].esperaHoras * 3600_000);
+  // no mínimo 5 minutos parado, para não pegar quem ainda está pagando
+  const limite = new Date(Date.now() - Math.max(config.passos[0].esperaHoras * 3600_000, 5 * 60_000));
   const lista = await db.query.carrinhos.findMany({
     where: and(eq(schema.carrinhos.loja, loja), eq(schema.carrinhos.recuperado, false), eq(schema.carrinhos.automacaoIniciada, false),
       lte(schema.carrinhos.updatedAt, limite), gte(schema.carrinhos.updatedAt, new Date(Date.now() - 7 * 86400_000))),
@@ -99,7 +100,7 @@ async function rodarCarrinho(loja: LojaId) {
     for (let i = 0; i < config.passos.length; i++) { const passo = config.passos[i];
       await enfileirar(contato, passo.assunto, passo.conteudo, {
         loja, contaId: config.contaId, automacao: `carrinho:${i}`, referencia: `checkout:${c.id}`,
-        agendadoPara: new Date(Math.max(Date.now(), inicio + passo.esperaHoras * 3600_000)),
+        agendadoPara: new Date(Math.max(Date.now(), inicio + Math.max(passo.esperaHoras * 3600_000, 5 * 60_000))),
         extra: { link_carrinho: c.url },
       });
     }

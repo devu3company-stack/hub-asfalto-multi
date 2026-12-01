@@ -6,7 +6,9 @@ import { audit, requireModule } from "@/lib/auth";
 import { db, schema } from "@/lib/db";
 import { AUTOMACOES, type AutomacaoChave, type AutomacaoConfig, type Passo } from "@/lib/email/modelos";
 import type { EmailConteudo } from "@/lib/email/template";
-import { cancelarFila, enviarTeste } from "@/lib/email/envio";
+import { appUrl, cancelarFila, enviarTeste } from "@/lib/email/envio";
+import { salvarImagem } from "@/lib/email/imagens";
+import { lerBlocos, type Estilo } from "@/lib/email/blocos";
 import { lojaValida } from "@/lib/lojas";
 import { dispararCampanha, lerAutomacao, salvarAutomacao } from "@/lib/email/automacoes";
 import {
@@ -20,14 +22,29 @@ const editar = () => requireModule("email", "edit");
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 
 function conteudoDo(f: FormData, p = ""): EmailConteudo {
+  const blocos = txt(f, `${p}modo`) === "blocos" ? lerBlocos(String(f.get(`${p}blocos`) ?? "[]")) : [];
+  const corOk = (c: string) => (/^#[0-9a-f]{3,8}$/i.test(c) ? c : undefined);
+  const estilo: Estilo = {
+    cor: corOk(txt(f, `${p}estiloCor`)), fundo: corOk(txt(f, `${p}estiloFundo`)),
+    cabecalho: txt(f, `${p}estiloCabecalho`) === "nenhum" ? "nenhum" : "logo",
+    fonte: (["arial", "georgia", "verdana"] as const).find((x) => x === txt(f, `${p}estiloFonte`)) ?? "arial",
+  };
   return {
     preheader: txt(f, `${p}preheader`), titulo: txt(f, `${p}titulo`), texto: String(f.get(`${p}texto`) ?? "").replace(/\r/g, "").trim(),
     imagemUrl: txt(f, `${p}imagemUrl`) || undefined, botaoTexto: txt(f, `${p}botaoTexto`) || undefined, botaoUrl: txt(f, `${p}botaoUrl`) || undefined,
+    ...(blocos.length ? { blocos, estilo } : {}),
   };
 }
-const urlOk = (u?: string) => !u || /^https:\/\//.test(u) || /^\{\{\s*\w+\s*\}\}$/.test(u);
+const urlOk = (u?: string) => !u || /^https:\/\//.test(u) || /^\{\{\s*\w+\s*\}\}$/.test(u) || u.startsWith(`${appUrl()}/api/email/img/`);
 function validarConteudo(c: EmailConteudo, assunto: string) {
   if (!assunto) return "Informe o assunto.";
+  if (c.blocos?.length) {
+    for (const [i, b] of c.blocos.entries()) {
+      const urls = [b.d.imagem, b.d.link, b.d.url, b.d.botaoUrl, ...(b.itens ?? []).flatMap((it) => [it.imagem, it.link])].filter(Boolean);
+      if (!urls.every((u) => urlOk(u))) return `Bloco ${i + 1}: links e imagens precisam começar com https://`;
+    }
+    return null;
+  }
   if (!c.titulo || !c.texto) return "Informe o título e o texto do e-mail.";
   if (!urlOk(c.botaoUrl) || !urlOk(c.imagemUrl)) return "Links e imagens precisam começar com https://";
   if (Boolean(c.botaoTexto) !== Boolean(c.botaoUrl)) return "Preencha o texto e o link do botão (ou deixe os dois em branco).";
@@ -139,7 +156,8 @@ export async function salvarAutomacaoForm(_p: Msg, f: FormData): Promise<Msg> {
     const conteudo = conteudoDo(f, `p${i}_`);
     const erro = validarConteudo(conteudo, assunto);
     if (erro) return { ok: false, message: `E-mail ${i + 1}: ${erro}` };
-    const esperaHoras = Number(txt(f, `p${i}_espera`)) * (txt(f, `p${i}_unidade`) === "dias" ? 24 : 1);
+    const un = txt(f, `p${i}_unidade`);
+    const esperaHoras = Number(txt(f, `p${i}_espera`).replace(",", ".")) * (un === "dias" ? 24 : un === "minutos" ? 1 / 60 : 1);
     if (!Number.isFinite(esperaHoras) || esperaHoras < 0) return { ok: false, message: `E-mail ${i + 1}: prazo inválido.` };
     passos.push({ esperaHoras, assunto, conteudo });
   }
@@ -241,4 +259,15 @@ export async function excluirContato(f: FormData) {
     await audit(u.id, "email.contato_excluir", c.email);
   }
   revalidatePath("/email/contatos");
+}
+
+/** Envia uma foto para usar no e-mail; devolve o endereço público. */
+export async function enviarImagemEmail(f: FormData): Promise<{ ok: boolean; url?: string; message?: string }> {
+  await editar();
+  const arq = f.get("arquivo");
+  if (!(arq instanceof File) || !arq.size) return { ok: false, message: "Escolha uma imagem." };
+  try {
+    const nome = await salvarImagem(arq);
+    return { ok: true, url: `${appUrl()}/api/email/img/${nome}` };
+  } catch (e) { return { ok: false, message: e instanceof Error ? e.message : "Não consegui salvar a imagem." }; }
 }

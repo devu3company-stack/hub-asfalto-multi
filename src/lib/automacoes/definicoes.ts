@@ -45,7 +45,7 @@ export const GATILHOS: Record<string, { rotulo: string; descricao: string; campo
   "carrinho.abandonado": {
     rotulo: "Carrinho abandonado",
     descricao: "Quando o cliente começa a compra e não finaliza em",
-    campos: [{ k: "horas", rotulo: "Horas sem finalizar", tipo: "numero", padrao: 2 }, { k: "loja", rotulo: "Loja", tipo: "loja" }],
+    campos: [{ k: "horas", rotulo: "Horas", tipo: "numero", padrao: 2 }, { k: "minutos", rotulo: "Minutos", tipo: "numero", padrao: 0 }, { k: "loja", rotulo: "Loja", tipo: "loja" }],
   },
   "cliente.inativo": {
     rotulo: "Cliente sem comprar",
@@ -248,9 +248,17 @@ export function resumoGatilho(g: string, cfg: Record<string, unknown>) {
     case "whatsapp.mensagem": { const ps = (cfg.palavras as string[] | undefined) ?? []; return ps.length ? `Mensagem com "${ps.slice(0, 3).join('", "')}"${ps.length > 3 ? "…" : ""}` : "Qualquer mensagem no WhatsApp"; }
     case "crm.etapa": return `Negociação entrou em "${cfg.etapa ?? "?"}"`;
     case "crm.parado": return `Negociação parada há ${cfg.dias ?? 5} dias${cfg.etapa ? ` em "${cfg.etapa}"` : ""}`;
-    case "carrinho.abandonado": return `Carrinho abandonado há ${cfg.horas ?? 2} h`;
+    case "carrinho.abandonado": { const m = minutosCarrinho(cfg); return `Carrinho abandonado há ${m >= 60 && m % 60 === 0 ? `${m / 60} h` : m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`}`; }
     case "cliente.inativo": return `${cfg.dias ?? 90} dias sem comprar`;
     case "entrega.status": return `Entrega: ${GATILHOS[g].campos[0].opcoes?.find((o) => o.v === cfg.status)?.r ?? cfg.status}`;
     default: return d.rotulo;
   }
+}
+
+/** Tempo do carrinho abandonado em minutos (horas + minutos). Mínimo 5 min, para não pegar quem ainda está pagando. */
+export function minutosCarrinho(cfg: Record<string, unknown>) {
+  const vazio = (v: unknown) => v === undefined || v === null || v === "";
+  const h = vazio(cfg.horas) ? (vazio(cfg.minutos) ? 2 : 0) : Number(cfg.horas) || 0;
+  const m = Number(cfg.minutos) || 0;
+  return Math.max(5, Math.round(h * 60 + m));
 }
