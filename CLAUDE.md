@@ -21,10 +21,13 @@ Junta ERP Omie, Shopify, WhatsApp, CRM, fretes, entregas, e-mail marketing, auto
   `outputFileTracingIncludes: ./node_modules/*/require.mjs`. **Não remova esse include**, senão o exceljs quebra no standalone.
 
 ## Começar no seu computador
+O repositório é **privado**: o `git clone` pede o login do GitHub.
 ```bash
-bash scripts/continuar.sh                                   # Mac / Linux / Git Bash
-powershell -ExecutionPolicy Bypass -File scripts\continuar.ps1   # Windows
+git clone https://github.com/devu3company-stack/hub-asfalto-multi.git && cd hub-asfalto-multi
+bash scripts/continuar.sh                                        # Mac / Linux / Git Bash
+powershell -ExecutionPolicy Bypass -File scripts\continuar.ps1    # Windows
 ```
+A VPS baixa o código com uma deploy key só de leitura (`/root/.ssh/hub_deploy`, host `github-hub`), criada por `scripts/vps-chave-github.sh`.
 Baixa ou atualiza o código, instala, cria o `.env.local` (segredos gerados na hora, nunca vão para o GitHub),
 sobe um Postgres local no Docker (porta 54329, container `hub-db-local`), roda migrações e seed e abre o Claude Code.
 Login local: `admin@local.test` (senha no `.env.local`). Para ver: `npm run dev` → http://localhost:3000.

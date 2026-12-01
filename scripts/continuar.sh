@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Prepara o Hub Asfalto Multi no seu computador e abre o Claude Code com o contexto do projeto.
-# Uso (Mac, Linux ou Git Bash no Windows):
-#   curl -fsSL https://raw.githubusercontent.com/devu3company-stack/hub-asfalto-multi/main/scripts/continuar.sh | bash
-#   ou, dentro da pasta do projeto:  bash scripts/continuar.sh
+# Uso (Mac, Linux ou Git Bash no Windows) — o repositório é privado, então o git pede seu login do GitHub:
+#   git clone https://github.com/devu3company-stack/hub-asfalto-multi.git && cd hub-asfalto-multi && bash scripts/continuar.sh
 set -euo pipefail
 
 REPO="https://github.com/devu3company-stack/hub-asfalto-multi.git"

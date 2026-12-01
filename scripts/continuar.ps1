@@ -1,7 +1,6 @@
 # Prepara o Hub Asfalto Multi no Windows e abre o Claude Code com o contexto do projeto.
-# Uso (PowerShell):
-#   irm https://raw.githubusercontent.com/devu3company-stack/hub-asfalto-multi/main/scripts/continuar.ps1 | iex
-#   ou, dentro da pasta do projeto:  powershell -ExecutionPolicy Bypass -File scripts\continuar.ps1
+# Uso (PowerShell) — o repositório é privado, então o git abre a janela de login do GitHub:
+#   git clone https://github.com/devu3company-stack/hub-asfalto-multi.git; cd hub-asfalto-multi; powershell -ExecutionPolicy Bypass -File scripts\continuar.ps1
 $ErrorActionPreference = "Stop"
 $Repo  = "https://github.com/devu3company-stack/hub-asfalto-multi.git"
 $Pasta = if ($env:HUB_PASTA) { $env:HUB_PASTA } else { Join-Path $HOME "hub-asfalto-multi" }
