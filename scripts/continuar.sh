@@ -76,4 +76,4 @@ echo
 ok "Pronto. Para ver o hub no navegador: npm run dev  →  http://localhost:3000"
 ok "Para publicar no servidor: bash scripts/publicar.sh"
 echo
-exec "$AGENTE" "Leia o CLAUDE.md e me diga, em poucas linhas, em que ponto o projeto está e o que está pendente."
+exec "$AGENTE" "Leia o CLAUDE.md e me diga, em poucas linhas, em que ponto o projeto está e o que está pendente." </dev/tty  # usa o teclado mesmo quando o script veio pelo "curl | bash"
