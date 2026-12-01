@@ -9,12 +9,12 @@
 //   POST /s/:id/logout     desconecta e apaga a sessão
 // Rotas antigas (/status, /send, /check, /logout) usam a sessão "principal".
 import http from "node:http";
-import { access, mkdir, readdir, rm } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { timingSafeEqual } from "node:crypto";
 import pino from "pino";
 import QRCode from "qrcode";
-import makeWASocket, { Browsers, DisconnectReason, downloadMediaMessage, fetchLatestBaileysVersion, useMultiFileAuthState } from "@whiskeysockets/baileys";
+import makeWASocket, { Browsers, BufferJSON, DisconnectReason, downloadMediaMessage, fetchLatestBaileysVersion, makeCacheableSignalKeyStore, useMultiFileAuthState } from "@whiskeysockets/baileys";
 
 process.on("unhandledRejection", (e) => console.error("erro não tratado:", e?.message ?? e));
 
@@ -48,11 +48,34 @@ const sessoes = new Map();
 function sessao(id) {
   let s = sessoes.get(id);
   if (!s) {
-    s = { id, dir: pastaDe(id), state: { status: "desconectado", qr: null, number: null, name: null, updatedAt: Date.now() }, sock: null, starting: false, retries: 0, parar: false, qrs: 0, contatos: new Map(), lids: new Map() };
+    s = { id, dir: pastaDe(id), state: { status: "desconectado", qr: null, number: null, name: null, updatedAt: Date.now() }, sock: null, starting: false, retries: 0, parar: false, qrs: 0, contatos: new Map(), lids: new Map(), enviadas: new Map(), salvarEnviadas: null, retryCache: new Cache(10 * 60_000) };
     sessoes.set(id, s);
   }
   return s;
 }
+/** Cache simples com validade (o Baileys usa para contar os pedidos de reenvio). */
+class Cache {
+  constructor(ttlMs) { this.ttl = ttlMs; this.m = new Map(); }
+  get(k) { const v = this.m.get(k); if (!v) return undefined; if (v.e < Date.now()) { this.m.delete(k); return undefined; } return v.v; }
+  set(k, v) { this.m.set(k, { v, e: Date.now() + this.ttl }); if (this.m.size > 5000) this.m.delete(this.m.keys().next().value); return true; }
+  del(k) { this.m.delete(k); }
+  flushAll() { this.m.clear(); }
+}
+
+// Mensagens que enviamos, guardadas para o reenvio. Sem isso o celular do cliente fica em
+// "Aguardando mensagem. Essa ação pode levar alguns instantes." quando pede a mensagem de novo.
+const MAX_GUARDADAS = 3000;
+async function carregarEnviadas(s) {
+  try { s.enviadas = new Map(JSON.parse(await readFile(join(s.dir, "enviadas.json"), "utf8"), BufferJSON.reviver)); } catch { s.enviadas = new Map(); }
+}
+function guardarEnviada(s, key, message) {
+  if (!key?.id || !message) return;
+  s.enviadas.set(key.id, message);
+  while (s.enviadas.size > MAX_GUARDADAS) s.enviadas.delete(s.enviadas.keys().next().value);
+  clearTimeout(s.salvarEnviadas);
+  s.salvarEnviadas = setTimeout(() => writeFile(join(s.dir, "enviadas.json"), JSON.stringify([...s.enviadas], BufferJSON.replacer)).catch(() => null), 2000);
+}
+
 const set = (s, patch) => { s.state = { ...s.state, ...patch, updatedAt: Date.now() }; };
 
 async function start(s) {
@@ -64,7 +87,14 @@ async function start(s) {
     const { state: auth, saveCreds } = await useMultiFileAuthState(s.dir);
     const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
     set(s, { status: "conectando", qr: null });
-    const sock = makeWASocket({ auth, version, logger, printQRInTerminal: false, browser: Browsers.appropriate("Desktop"), markOnlineOnConnect: false, syncFullHistory: false });
+    await carregarEnviadas(s);
+    const sock = makeWASocket({
+      auth: { creds: auth.creds, keys: makeCacheableSignalKeyStore(auth.keys, logger) },
+      version, logger, printQRInTerminal: false, browser: Browsers.appropriate("Desktop"), markOnlineOnConnect: false, syncFullHistory: false,
+      msgRetryCounterCache: s.retryCache,
+      // O WhatsApp do cliente pede a mensagem de novo quando não conseguiu abrir: devolvemos a original.
+      getMessage: async (key) => s.enviadas.get(key.id) ?? undefined,
+    });
     s.sock = sock;
     sock.ev.on("creds.update", saveCreds);
 
@@ -116,6 +146,7 @@ async function start(s) {
     });
 
     sock.ev.on("messages.upsert", async ({ messages, type }) => {
+      for (const m of messages) if (m.key?.fromMe && m.message) guardarEnviada(s, m.key, m.message);
       if (type !== "notify" || !HUB_WEBHOOK) return;
       for (const m of messages) {
         const jid = m.key.remoteJid ?? "";
@@ -237,6 +268,7 @@ http.createServer(async (req, res) => {
       if (!b.to || (!b.text && !b.media?.base64)) return send(res, 400, { error: "informe to e text ou media" });
       const jid = String(b.to).includes("@") ? String(b.to) : toJid(b.to);
       const r = await s.sock.sendMessage(jid, conteudo(b));
+      guardarEnviada(s, r?.key, r?.message);
       return send(res, 200, { ok: true, id: r?.key?.id, chat: jid });
     }
     if (req.method === "POST" && acao === "contato") {
