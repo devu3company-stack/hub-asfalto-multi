@@ -30,6 +30,7 @@ powershell -ExecutionPolicy Bypass -File scripts\continuar.ps1    # Windows
 A VPS baixa o código com uma deploy key só de leitura (`/root/.ssh/hub_deploy`, host `github-hub`), criada por `scripts/vps-chave-github.sh`.
 Baixa ou atualiza o código, instala, cria o `.env.local` (segredos gerados na hora, nunca vão para o GitHub),
 sobe um Postgres local no Docker (porta 54329, container `hub-db-local`), roda migrações e seed e abre o Claude Code.
+Abre o Claude Code; para abrir o Codex, rode com `HUB_AGENTE=codex` (o Codex lê o `AGENTS.md`, que aponta para este arquivo).
 Login local: `admin@local.test` (senha no `.env.local`). Para ver: `npm run dev` → http://localhost:3000.
 
 ## Como publicar (deploy)

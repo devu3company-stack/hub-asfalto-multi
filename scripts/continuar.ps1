@@ -1,4 +1,4 @@
-# Prepara o Hub Asfalto Multi no Windows e abre o Claude Code com o contexto do projeto.
+# Prepara o Hub Asfalto Multi no Windows e abre o Claude Code (ou o Codex, com $env:HUB_AGENTE="codex") com o contexto do projeto.
 # Uso (PowerShell) — o repositório é privado, então o git abre a janela de login do GitHub:
 #   git clone https://github.com/devu3company-stack/hub-asfalto-multi.git; cd hub-asfalto-multi; powershell -ExecutionPolicy Bypass -File scripts\continuar.ps1
 $ErrorActionPreference = "Stop"
@@ -60,11 +60,14 @@ if ($temDocker) {
   Aviso "Docker Desktop não encontrado ou desligado: pulei o banco local. Instale/abra o Docker Desktop e rode o script de novo para ver o hub na sua máquina."
 }
 
-# 6) Claude Code
-if (-not (Get-Command claude -ErrorAction SilentlyContinue)) { npm install -g @anthropic-ai/claude-code; Ok "Claude Code instalado" }
+# 6) Agente: Claude Code (padrão) ou Codex — escolha com $env:HUB_AGENTE="codex"
+$Agente = if ($env:HUB_AGENTE -eq "codex") { "codex" } else { "claude" }
+if (-not (Get-Command $Agente -ErrorAction SilentlyContinue)) {
+  if ($Agente -eq "codex") { npm install -g @openai/codex; Ok "Codex instalado" } else { npm install -g @anthropic-ai/claude-code; Ok "Claude Code instalado" }
+}
 
 Write-Host ""
 Ok "Pronto. Para ver o hub no navegador: npm run dev  ->  http://localhost:3000"
 Ok "Para publicar no servidor: powershell -File scripts\publicar.ps1"
 Write-Host ""
-claude "Leia o CLAUDE.md e me diga, em poucas linhas, em que ponto o projeto está e o que está pendente."
+& $Agente "Leia o CLAUDE.md e me diga, em poucas linhas, em que ponto o projeto está e o que está pendente."

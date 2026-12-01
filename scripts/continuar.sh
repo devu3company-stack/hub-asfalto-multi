@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepara o Hub Asfalto Multi no seu computador e abre o Claude Code com o contexto do projeto.
+# Prepara o Hub Asfalto Multi no seu computador e abre o Claude Code (ou o Codex, com HUB_AGENTE=codex) com o contexto do projeto.
 # Uso (Mac, Linux ou Git Bash no Windows) — o repositório é privado, então o git pede seu login do GitHub:
 #   git clone https://github.com/devu3company-stack/hub-asfalto-multi.git && cd hub-asfalto-multi && bash scripts/continuar.sh
 set -euo pipefail
@@ -64,13 +64,16 @@ else
   aviso "Docker não encontrado ou desligado: pulei o banco local. Para rodar o hub na sua máquina, instale o Docker Desktop e rode o script de novo."
 fi
 
-# 6) Claude Code
-if ! command -v claude >/dev/null; then
-  npm install -g @anthropic-ai/claude-code && ok "Claude Code instalado"
+# 6) Agente: Claude Code (padrão) ou Codex — escolha com HUB_AGENTE=codex
+AGENTE="${HUB_AGENTE:-claude}"
+if [ "$AGENTE" = "codex" ]; then
+  command -v codex >/dev/null || { npm install -g @openai/codex && ok "Codex instalado"; }
+else
+  command -v claude >/dev/null || { npm install -g @anthropic-ai/claude-code && ok "Claude Code instalado"; }
 fi
 
 echo
 ok "Pronto. Para ver o hub no navegador: npm run dev  →  http://localhost:3000"
 ok "Para publicar no servidor: bash scripts/publicar.sh"
 echo
-exec claude "Leia o CLAUDE.md e me diga, em poucas linhas, em que ponto o projeto está e o que está pendente."
+exec "$AGENTE" "Leia o CLAUDE.md e me diga, em poucas linhas, em que ponto o projeto está e o que está pendente."
