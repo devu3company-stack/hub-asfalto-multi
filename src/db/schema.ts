@@ -392,9 +392,10 @@ export const crmNegociacoes = pgTable("crm_negociacoes", {
   pedidoId: text("pedido_id"),
   ordem: doublePrecision("ordem").notNull().default(0), // posição dentro da etapa
   fechadaEm: timestamp("fechada_em", { withTimezone: true }),
+  externoId: text("externo_id"), // id no sistema de origem (ex.: "rd:<id>" do RD Station CRM) para não duplicar na importação
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [index("crm_neg_funil_idx").on(t.funilId, t.status), index("crm_neg_tel_idx").on(t.telefone)]);
+}, (t) => [index("crm_neg_funil_idx").on(t.funilId, t.status), index("crm_neg_tel_idx").on(t.telefone), uniqueIndex("crm_neg_externo_idx").on(t.externoId)]);
 
 export const crmTarefas = pgTable("crm_tarefas", {
   id: id(),

@@ -10,6 +10,7 @@ import { numBR } from "@/lib/frete/motor";
 import { setSetting } from "@/lib/settings";
 import { salvarContato } from "@/lib/email/contatos";
 import { dispararDepois } from "@/lib/automacoes/motor";
+import { iniciarImportacaoRd, testarTokenRd } from "@/lib/rdstation";
 import type { FormMsg } from "@/components/ActionForm";
 
 const N = schema.crmNegociacoes, T = schema.crmTarefas, E = schema.crmEtapas;
@@ -190,4 +191,16 @@ export async function salvarMotivos(_p: FormMsg, f: FormData): Promise<FormMsg> 
   await setSetting("crm.motivosPerda", txt(f, "motivos"));
   revalidatePath("/crm/config");
   return { ok: true, message: "Motivos salvos." };
+}
+
+/** Começa a importação do RD Station CRM (roda em segundo plano; a tela mostra o andamento). */
+export async function importarRd(_p: FormMsg, f: FormData): Promise<FormMsg> {
+  const u = await editar();
+  const token = String(f.get("token") ?? "").trim();
+  if (token.length < 10) return { ok: false, message: "Cole o token da API do RD Station CRM." };
+  try { await testarTokenRd(token); } catch (e) { return { ok: false, message: e instanceof Error ? e.message : "Não consegui falar com o RD Station." }; }
+  try { iniciarImportacaoRd(token, { contatos: f.get("contatos") === "1" }); } catch (e) { return { ok: false, message: e instanceof Error ? e.message : "Não começou." }; }
+  await audit(u.id, "crm.importar_rd", f.get("contatos") === "1" ? "negociações + contatos" : "negociações");
+  revalidatePath("/crm/config");
+  return { ok: true, message: "Importação começou. Pode sair da tela: ela continua sozinha. Atualize a página para ver o andamento." };
 }

@@ -113,6 +113,13 @@
       "when": 1795781498613,
       "tag": "0015_contas_email_envio_automacao",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796121140398,
+      "tag": "0016_rd_externo",
+      "breakpoints": true
     }
   ]
 }

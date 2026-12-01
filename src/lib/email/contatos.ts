@@ -9,9 +9,9 @@ import { chaveLoja, nomeLoja, type LojaId } from "../lojas";
 
 const K = schema.contatos;
 export type Contato = typeof K.$inferSelect;
-export type Origem = "shopify" | "omie" | "whatsapp" | "planilha" | "formulario" | "manual";
+export type Origem = "shopify" | "omie" | "whatsapp" | "planilha" | "formulario" | "manual" | "rdstation";
 export const ORIGENS: Record<Origem, string> = {
-  shopify: "Shopify", omie: "Omie", whatsapp: "WhatsApp", planilha: "Planilha", formulario: "Formulário do site", manual: "Cadastro manual",
+  shopify: "Shopify", omie: "Omie", whatsapp: "WhatsApp", planilha: "Planilha", formulario: "Formulário do site", manual: "Cadastro manual", rdstation: "RD Station",
 };
 
 const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[a-z]{2,}$/i;

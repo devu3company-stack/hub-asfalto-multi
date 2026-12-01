@@ -13,7 +13,7 @@ Junta ERP Omie, Shopify, WhatsApp, CRM, fretes, entregas, e-mail marketing, auto
 
 ## Stack
 - Next.js 14 (App Router, `output: standalone`), Server Actions com `useFormState`, Tailwind
-- Drizzle ORM + postgres-js; migrações em `drizzle/` (0000–0015), rodadas por `scripts/migrate.ts`
+- Drizzle ORM + postgres-js; migrações em `drizzle/` (0000–0016), rodadas por `scripts/migrate.ts`
 - Gateway do WhatsApp em `whatsapp-gateway/index.mjs` (Baileys 6.7.x), container separado
 - Docker Compose: `docker-compose.yml` + `docker-compose.caddy.yml` (Caddy faz o HTTPS). Projeto compose: `hub-asfalto`
 - `src/instrumentation.ts` liga dois workers: e-mail + automações (a cada 60 s) e disparos (a cada 5 s)
@@ -64,6 +64,10 @@ Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
   - Cada conversa é processada em fila, para não duplicar o lead.
   - Pode ser ligado e desligado em CRM → config.
 - Busca por nome, telefone ou documento (busca por dígitos a partir de 3).
+- **Importação do RD Station CRM** (`src/lib/rdstation.ts`, CRM → Configurações): API v1 com token do usuário (não fica salvo).
+  - Traz funis e etapas (mesmos nomes), negociações e contatos. Roda em segundo plano; o andamento fica no setting `rd.importacao`.
+  - Não duplica: `crm_negociacoes.externo_id = "rd:<id>"`. Para testar com servidor falso: `RD_CRM_BASE`.
+  - Leads do RD Marketing: exportar CSV no RD e importar em E-mail › Contatos (origem `rdstation`).
 
 ### WhatsApp (`src/lib/whatsapp/*`, `src/app/(app)/whatsapp`)
 - **Uma conexão por usuário** (tabela `wa_conexoes`).
@@ -75,6 +79,7 @@ Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
 - QR (Baileys):
   - Várias sessões: `/s/:id/{status,start,send,check,contato,logout}`, `GET /sessoes`, `MAX_SESSOES=15`.
   - A sessão `principal` fica em `/data/auth`; as demais em `/data/sessoes/<id>` (volume `wa_sessoes`).
+- Gateway guarda as mensagens enviadas (`enviadas.json` na pasta da sessão) e responde aos pedidos de reenvio (`getMessage`). Sem isso, o cliente vê "Aguardando mensagem".
 - Contatos `@lid`:
   - Viram o número real (`senderPn` ou mapa de contatos).
   - O nome segue esta ordem: agenda > pushName > notify > verifiedName.
@@ -160,6 +165,10 @@ Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
 - Pedidos Shopify → Omie e estoque.
 - Manuais em PDF, consultados pela IA.
 - E-mail marketing próprio por SMTP: campanhas, carrinho abandonado, pós-compra e reativação.
+- **Montador estilo landing page** (`src/lib/email/blocos.ts`, `BlocosEditor.tsx`): blocos banner, destaque, título, texto, imagem, botão, imagem+texto, vitrine de produtos, cupom, divisor e espaço.
+  - Fica em `EmailConteudo.blocos` e `estilo`; sem blocos, usa o modo texto simples.
+  - As fotos sobem para `/app/data/email-imagens` e são servidas em `/api/email/img/<arquivo>` (rota pública).
+- Carrinho abandonado aceita minutos (mínimo 5), tanto no E-mail quanto nas Automações (`minutosCarrinho`).
 - **Várias contas de e-mail** (`email_contas`, tela E-mail › Contas de envio). Cada campanha e cada automação escolhe a conta; sem conta, usa o SMTP da loja em Integrações. A fila (`email_envios.conta_id`, `remetente_nome`) respeita os limites de cada conta.
 - Integrações (credenciais criptografadas com `ENCRYPTION_KEY`).
 
