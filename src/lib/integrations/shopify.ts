@@ -1,6 +1,7 @@
 import "server-only";
 import { createHmac, timingSafeEqual } from "crypto";
 import type { Config } from "./store";
+import type { CheckoutShopify } from "../carrinhos-dados";
 
 function base(cfg: Config) {
   const shop = cfg.shop.replace(/^https?:\/\//, "").replace(/\/$/, "");
@@ -48,6 +49,11 @@ async function* paginas<T>(cfg: Config, path: string, chave: string): AsyncGener
     const link = res.headers.get("link") ?? "";
     url = link.match(/<([^>]+)>;\s*rel="next"/)?.[1] ?? null;
   }
+}
+
+/** Checkouts abandonados em aberto criados desde a data (precisa da permissão read_orders). */
+export async function* checkoutsAbandonados(cfg: Config, desde: Date) {
+  yield* paginas<CheckoutShopify>(cfg, `/checkouts.json?status=open&limit=250&created_at_min=${encodeURIComponent(desde.toISOString())}`, "checkouts");
 }
 
 export type ClienteShopify = {

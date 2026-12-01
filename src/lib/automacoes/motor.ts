@@ -9,6 +9,7 @@ import { garantirFunil, registrar } from "../crm";
 import { rascunhoIA, responderComIA, sendMessage } from "../whatsapp/service";
 import { GATILHOS, minutosCarrinho, type Passo } from "./definicoes";
 import { conexao as lerConexao, conexaoPara } from "../whatsapp/conexoes";
+import { variantesTelefone } from "../disparos-texto";
 
 /**
  * Número por onde a automação fala. Se a automação escolheu um número, é ele (mesmo com a IA desligada lá).
@@ -259,7 +260,7 @@ async function executar(p: Passo, e: Exec, a: Auto, ctx: Contexto): Promise<Resu
 
     case "whatsapp": {
       if (!chat) return { acao: "seguir", texto: "Pulou o WhatsApp: cliente sem telefone" };
-      const conversa = await db.query.waChats.findFirst({ where: and(eq(schema.waChats.chat, chat), eq(schema.waChats.optout, true)), columns: { optout: true } });
+      const conversa = await db.query.waChats.findFirst({ where: and(inArray(schema.waChats.chat, variantesTelefone(chat)), eq(schema.waChats.optout, true)), columns: { optout: true } });
       if (conversa?.optout && a.grupo !== "frete") return { acao: "seguir", texto: "Pulou o WhatsApp: cliente pediu para sair" };
       const numero = await numeroDaAutomacao(a, ctx, chat);
       if (!numero.ligado) return { acao: "seguir", texto: `Pulou o WhatsApp: automações desligadas no número de ${numero.nome}` };
@@ -404,7 +405,9 @@ async function varrer() {
       const minutos = minutosCarrinho(c);
       const K = schema.carrinhos;
       const lista = await db.select().from(K).where(and(eq(K.recuperado, false), lt(K.updatedAt, new Date(Date.now() - minutos * 60_000)), gt(K.updatedAt, new Date(Date.now() - 7 * 86400_000)),
-        c.loja ? eq(K.loja, String(c.loja)) : undefined, or(sql`${K.telefone} is not null`, sql`${K.email} is not null`))).limit(200);
+        c.loja ? eq(K.loja, String(c.loja)) : undefined, or(sql`${K.telefone} is not null`, sql`${K.email} is not null`),
+        // só os que ainda não passaram por esta regra: senão os já feitos ocupam o limite e os novos nunca entram
+        sql`not exists (select 1 from ${X} where ${X.automacaoId} = ${a.id} and ${X.chave} = ${K.id})`)).orderBy(desc(K.updatedAt)).limit(200);
       for (const k of lista) await disparar1(a, { carrinhoId: k.id, nome: k.nome, telefone: k.telefone, email: k.email, linkCarrinho: k.url, valor: k.valor, loja: k.loja }, k.id);
     }
     if (a.gatilho === "cliente.inativo") {

@@ -1,12 +1,14 @@
 import "server-only";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { db, schema } from "../db";
+import { pediuParaSair, variantesTelefone } from "../disparos-texto";
 import { getConfig } from "../integrations/store";
 import { getSetting } from "../settings";
 import { AI_PROVIDERS, replyAsAgent, type AiProvider } from "../ai";
 import { qrSend } from "./gateway";
 import { contextoIA } from "../ia-contexto";
 import { oficialSend } from "./oficial";
+import { enviarModelo, modeloAprovado, type EnvioModelo } from "./modelos-meta";
 import { leadDoWhatsApp } from "../crm";
 import { disparar } from "../automacoes/motor";
 import { rotuloMidia, salvarMidia, type Midia } from "./midia";
@@ -50,7 +52,8 @@ export async function setAiPaused(chat: string, paused: boolean, conexaoId?: str
   await db.update(C).set({ aiPaused: paused }).where(conexaoId ? daConversa(conexaoId, chat) : eq(C.chat, chat));
 }
 
-type Envio = { conexao?: string | null; userId?: string | null; vendedorId?: string | null; midia?: Midia };
+/** `modelo`: envia um modelo aprovado da API oficial (a `midia`, se houver, vai no cabeçalho e o texto é montado pelo modelo). */
+type Envio = { conexao?: string | null; userId?: string | null; vendedorId?: string | null; midia?: Midia; modelo?: EnvioModelo };
 
 /** Envia pelo número certo (veja conexaoPara) e registra no histórico. Devolve o número usado. */
 export async function sendMessage(chat: string, text: string, sentBy: "ia" | "humano" | "auto", opts: Envio = {}) {
@@ -58,7 +61,19 @@ export async function sendMessage(chat: string, text: string, sentBy: "ia" | "hu
   const cx = await conexao(conexaoId);
   const channel: Channel = cx?.tipo === "oficial" ? "oficial" : "qr";
   let id: string | undefined;
-  if (channel === "oficial") {
+  if (opts.modelo) {
+    if (channel !== "oficial") throw new Error("Modelos de mensagem só saem por um número da API oficial.");
+    const cfg = cx ? await configOficial(cx) : null;
+    if (!cfg) throw new Error("API oficial não configurada na aba Integrações.");
+    const m = await modeloAprovado(cfg, opts.modelo.nome, opts.modelo.idioma);
+    if (m.categoria === "MARKETING" && (await db.query.waChats.findFirst({ where: and(inArray(C.chat, variantesTelefone(chat)), eq(C.optout, true)), columns: { chat: true } }))) {
+      throw new Error("Este cliente pediu para sair: não envie modelos de marketing para ele.");
+    }
+    const r = await enviarModelo(cfg, chat, m, opts.modelo.valores, m.midia ? opts.midia : undefined);
+    id = r.id ? `of_${r.id}` : undefined;
+    text = r.texto;
+    if (!m.midia) opts = { ...opts, midia: undefined };
+  } else if (channel === "oficial") {
     const cfg = cx ? await configOficial(cx) : null;
     if (!cfg) throw new Error("API oficial não configurada na aba Integrações.");
     const r = await oficialSend(cfg, chat, text, opts.midia);
@@ -68,14 +83,19 @@ export async function sendMessage(chat: string, text: string, sentBy: "ia" | "hu
     id = r.id ? `qr_${conexaoId}_${r.id}` : undefined;
   }
   const m = opts.midia;
-  const arquivo = m ? await salvarMidia(m) : null;
-  const texto = text || (m ? rotuloMidia(m.tipo, m.nome) : "");
-  await db.insert(M).values({ ...(id ? { id } : {}), conexaoId, chat, channel, fromMe: true, sentBy, userId: opts.userId ?? null, text: texto,
-    ...(m ? { midia: arquivo, midiaTipo: m.tipo, midiaMime: m.mime, midiaNome: m.nome ?? null } : {}) })
-    .onConflictDoNothing();
-  await touchChat(conexaoId, chat, channel, texto);
-  // Atendente humano assumiu: a IA para de responder nesta conversa.
-  if (sentBy === "humano") await setAiPaused(chat, true, conexaoId);
+  const registrar = async () => {
+    const arquivo = m ? await salvarMidia(m) : null;
+    const texto = text || (m ? rotuloMidia(m.tipo, m.nome) : "");
+    await db.insert(M).values({ ...(id ? { id } : {}), conexaoId, chat, channel, fromMe: true, sentBy, userId: opts.userId ?? null, text: texto,
+      ...(m ? { midia: arquivo, midiaTipo: m.tipo, midiaMime: m.mime, midiaNome: m.nome ?? null } : {}) })
+      .onConflictDoNothing();
+    await touchChat(conexaoId, chat, channel, texto);
+    // Atendente humano assumiu: a IA para de responder nesta conversa.
+    if (sentBy === "humano") await setAiPaused(chat, true, conexaoId);
+  };
+  // Modelo é cobrado e já foi aceito pela Meta: uma falha ao gravar não pode parecer falha de envio (e gerar reenvio).
+  if (opts.modelo) await registrar().catch((e) => console.error("modelo enviado, mas não registrado:", id, e instanceof Error ? e.message : e));
+  else await registrar();
   return conexaoId;
 }
 
@@ -120,7 +140,7 @@ export async function handleIncoming(m: Incoming) {
   if (m.text) leadDoWhatsApp({ chat: m.chat, nome: m.name, texto: m.text, responsavelId: cx.userId }).catch((e) => console.error("lead:", e instanceof Error ? e.message : e));
 
   // "SAIR" vale em qualquer número: não recebe mais disparos, follow-up nem remarketing.
-  if (/^\s*(sair|parar|pare|stop|não quero mais|nao quero mais|descadastrar)\s*[.!]*\s*$/i.test(m.text)) {
+  if (pediuParaSair(m.text)) {
     await db.update(C).set({ optout: true }).where(eq(C.chat, m.chat));
     await sendMessage(m.chat, "Tudo bem! Você não vai mais receber nossas mensagens automáticas. Se precisar, é só chamar aqui. 🙂", "auto", { conexao: m.conexaoId }).catch(() => null);
     return;

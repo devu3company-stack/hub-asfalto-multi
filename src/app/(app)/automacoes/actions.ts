@@ -6,6 +6,8 @@ import { audit, requireModule } from "@/lib/auth";
 import { db, schema } from "@/lib/db";
 import { GATILHOS, GRUPOS, MODELOS, PASSOS, novoId, type Passo } from "@/lib/automacoes/definicoes";
 import { sendMessage } from "@/lib/whatsapp/service";
+import { conexao, conexaoPara } from "@/lib/whatsapp/conexoes";
+import { podeAprovarPor } from "@/lib/permissions";
 import type { FormMsg } from "@/components/ActionForm";
 import type { EnvioAutomacao } from "@/db/schema";
 
@@ -80,12 +82,15 @@ export async function aprovar(_p: FormMsg, f: FormData): Promise<FormMsg> {
   const u = await requireModule("whatsapp", "edit");
   const ap = await db.query.automacaoAprovacoes.findFirst({ where: and(eq(AP.id, String(f.get("id"))), eq(AP.status, "pendente")) });
   if (!ap) return { ok: false, message: "Já foi decidida." };
+  // O número é resolvido antes de conferir: sem número definido, sai pelo de quem está aprovando.
+  const numero = await conexaoPara(ap.chat, { conexaoId: ap.conexaoId, userId: u.id });
+  if (!podeAprovarPor(u, await conexao(numero))) return { ok: false, message: "Esta mensagem sai pelo número de outra pessoa. Só ela ou o administrador pode enviar ou descartar." };
   if (f.get("decisao") === "descartar") {
     await db.update(AP).set({ status: "descartada", decididaPor: u.id, decididaEm: new Date() }).where(eq(AP.id, ap.id));
   } else {
     const texto = String(f.get("texto") ?? "").trim();
     if (!texto) return { ok: false, message: "A mensagem está vazia." };
-    try { await sendMessage(ap.chat, texto, "humano", { userId: u.id, conexao: ap.conexaoId }); }
+    try { await sendMessage(ap.chat, texto, "humano", { userId: u.id, conexao: numero }); }
     catch (e) { return { ok: false, message: e instanceof Error ? e.message : "Não enviou." }; }
     await db.update(AP).set({ status: "enviada", texto, decididaPor: u.id, decididaEm: new Date() }).where(eq(AP.id, ap.id));
   }

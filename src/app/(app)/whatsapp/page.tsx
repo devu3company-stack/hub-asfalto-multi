@@ -6,6 +6,7 @@ import { can } from "@/lib/permissions";
 import { qrSessoes } from "@/lib/whatsapp/gateway";
 import { conexoesVisiveis, garantirConexaoDoUsuario } from "@/lib/whatsapp/conexoes";
 import SendForm from "./SendForm";
+import EnviarModelo from "./EnviarModelo";
 import AoVivo from "./AoVivo";
 import { alternarIAConversa, finalizarConversa } from "./actions";
 import Transferir from "./Transferir";
@@ -97,6 +98,11 @@ export default async function WhatsApp({ searchParams }: { searchParams: { chat?
   const msgs = selected
     ? (await db.query.waMessages.findMany({ where: and(eq(schema.waMessages.conexaoId, selected.conexaoId), eq(schema.waMessages.chat, selected.chat)), orderBy: desc(schema.waMessages.createdAt), limit: 300 })).reverse()
     : [];
+  // API oficial: mensagem livre só até 24 h depois da última mensagem do cliente.
+  const oficiais = visiveis.filter((c) => c.tipo === "oficial").map((c) => ({ id: c.id, nome: c.nome }));
+  const selOficial = selected && tipos.get(selected.conexaoId) === "oficial" ? oficiais.find((c) => c.id === selected.conexaoId) : undefined;
+  const ultimaDoCliente = [...msgs].reverse().find((m) => !m.fromMe);
+  const foraDaJanela = !!selOficial && (!ultimaDoCliente || Date.now() - ultimaDoCliente.createdAt.getTime() > 24 * 3600_000);
   const link = (chat: string, n: string) => `/whatsapp?chat=${encodeURIComponent(chat)}&n=${encodeURIComponent(n)}`;
 
   return (
@@ -152,11 +158,17 @@ export default async function WhatsApp({ searchParams }: { searchParams: { chat?
 
           <div className={`flex-1 min-w-0 min-h-0 flex-col ${!selected && searchParams.chat !== "novo" ? "hidden lg:flex" : "flex"}`}>
             {searchParams.chat === "novo" ? (
-              <div className="p-5 flex flex-col gap-3">
+              <div className="p-5 flex flex-col gap-3 overflow-y-auto">
                 <Link href="/whatsapp" className="lg:hidden text-sm text-brand-text font-semibold">← Conversas</Link>
                 <h2 className="font-display font-bold text-lg">Nova mensagem</h2>
                 {conectadas.length ? <SendForm numero={searchParams.numero} conexoes={conectadas.map((c) => ({ id: c.id, nome: c.nome }))} padrao={minhaOk ? minha.id : conectadas[0].id} />
                   : <p className="text-sm">Conecte seu WhatsApp primeiro em <Link href="/whatsapp/conectar" className="font-semibold text-brand-text underline">Meu WhatsApp</Link>.</p>}
+                {editor && oficiais.length > 0 && (
+                  <div className="border-t border-surface-line pt-3 flex flex-col gap-2">
+                    <p className="text-sm text-graphite">Pela API oficial, a primeira mensagem para um cliente precisa ser um modelo aprovado.</p>
+                    <EnviarModelo numero={searchParams.numero} conexoes={oficiais} />
+                  </div>
+                )}
               </div>
             ) : selected ? (
               <>
@@ -213,7 +225,13 @@ export default async function WhatsApp({ searchParams }: { searchParams: { chat?
                     </li>
                   ))}
                 </ol>
-                {editor && !somenteLeitura && <div className="px-3 py-2 lg:px-6 shrink-0 border-t border-surface-line bg-white"><SendForm key={`${selected.conexaoId}:${selected.chat}`} chat={selected.chat} conexao={selected.conexaoId} /></div>}
+                {editor && !somenteLeitura && (
+                  <div className="px-3 py-2 lg:px-6 shrink-0 border-t border-surface-line bg-white flex flex-col gap-2">
+                    {foraDaJanela && <p role="status" className="text-sm text-[#7A5A00] bg-[#FBF0CC] rounded-xl p-3">Passaram mais de 24 horas desde a última mensagem do cliente. Pela API oficial, agora só sai um modelo aprovado.</p>}
+                    {selOficial && <EnviarModelo key={`m:${selected.conexaoId}:${selected.chat}`} chat={selected.chat} conexoes={[selOficial]} />}
+                    {!foraDaJanela && <SendForm key={`${selected.conexaoId}:${selected.chat}`} chat={selected.chat} conexao={selected.conexaoId} />}
+                  </div>
+                )}
               </>
             ) : (
               <div className="flex-1 flex items-center justify-center bg-[#F4F1EE]"><p className="text-sm text-graphite-muted">Escolha uma conversa à esquerda.</p></div>

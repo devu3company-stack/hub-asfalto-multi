@@ -1,10 +1,11 @@
 import "server-only";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { db, schema } from "../db";
 import { getSetting } from "../settings";
 import { getConfig, type Config } from "../integrations/store";
 import { decrypt } from "../crypto";
 import { qrSessoes } from "./gateway";
+import { podeAprovarPor, type Role } from "../permissions";
 
 const K = schema.waConexoes, C = schema.waChats;
 export type Conexao = typeof K.$inferSelect;
@@ -26,6 +27,14 @@ export async function garantirConexaoDoUsuario(u: { id: string; name: string }) 
 /** Números que o usuário pode ver: administrador vê todos; os demais, só o(s) próprio(s). */
 export async function conexoesVisiveis(u: { id: string; role: string }) {
   return u.role === "ADMIN" ? db.query.waConexoes.findMany() : db.query.waConexoes.findMany({ where: eq(K.userId, u.id) });
+}
+
+/** Mensagens pendentes de aprovação que esta pessoa pode ver e decidir (as sem número definido saem pelo dela). */
+export async function filtroDeAprovacoes(u: { id: string; role: Role }) {
+  if (u.role === "ADMIN") return undefined;
+  const ids = (await db.query.waConexoes.findMany({ columns: { id: true, userId: true } })).filter((c) => podeAprovarPor(u, c)).map((c) => c.id);
+  const AP = schema.automacaoAprovacoes;
+  return ids.length ? or(isNull(AP.conexaoId), inArray(AP.conexaoId, ids)) : isNull(AP.conexaoId);
 }
 
 /** Número usado para avisos do sistema (entregadores, automações sem vendedor). */
@@ -95,7 +104,7 @@ export async function configOficial(cx: Conexao): Promise<Config | null> {
   const app = await getConfig("whatsapp_oficial");
   if (!app) return null;
   const token = cx.tokenCripto ? (() => { try { return decrypt(cx.tokenCripto!); } catch { return null; } })() : null;
-  return { ...app, phoneNumberId: cx.phoneNumberId || app.phoneNumberId, ...(token ? { accessToken: token } : {}) };
+  return { ...app, phoneNumberId: cx.phoneNumberId || app.phoneNumberId, ...(cx.wabaId ? { wabaId: cx.wabaId } : {}), ...(token ? { accessToken: token } : {}) };
 }
 
 /** Acha (ou cria) a conexão do número oficial que recebeu a mensagem. */

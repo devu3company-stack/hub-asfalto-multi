@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { sql } from "drizzle-orm";
 import { requireModule } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -61,6 +62,7 @@ export default async function Automacoes({ searchParams }: { searchParams: { loj
             </summary>
             <div className="mt-4 flex flex-col gap-3">
               <p className="text-xs text-graphite-muted">{REQUISITO[k]}{k !== "reativacao" && ` Endereço do webhook: ${appUrl}/api/webhooks/shopify`}</p>
+              {k === "carrinho" && can(user.role, "automacoes", "edit") && <Link href={`/automacoes/checkouts?loja=${loja}`} className="btn-outline w-fit">Ver e puxar os abandonados de hoje</Link>}
               {editor
                 ? <AutomacaoForm key={`${loja}-${k}`} loja={loja} marca={marca} chave={k} ativo={e.ativo} config={e.config} padrao={AUTOMACOES[k].padrao} variaveis={VARS[k]} contas={contas} />
                 : <p className="text-sm text-graphite">Você pode ver, mas não editar as automações.</p>}

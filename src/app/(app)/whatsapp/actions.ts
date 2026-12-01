@@ -7,7 +7,10 @@ import { setSetting } from "@/lib/settings";
 import { AI_PROVIDERS } from "@/lib/ai";
 import { qrIniciar, qrLogout } from "@/lib/whatsapp/gateway";
 import { chatKey, sendMessage, setAiPaused } from "@/lib/whatsapp/service";
-import { conexao, garantirConexaoDoUsuario } from "@/lib/whatsapp/conexoes";
+import { conexao, configOficial, garantirConexaoDoUsuario } from "@/lib/whatsapp/conexoes";
+import { listarModelos } from "@/lib/whatsapp/modelos-meta";
+import type { ModeloPronto } from "@/lib/whatsapp/modelos";
+import { normalizarTelefone } from "@/lib/disparos-texto";
 import { MAX_MIDIA, paraVozWhatsApp, tipoDoMime, type Midia } from "@/lib/whatsapp/midia";
 
 export type SendState = { ok?: boolean; message?: string } | undefined;
@@ -44,6 +47,48 @@ export async function enviar(_p: SendState, form: FormData): Promise<SendState> 
   }
   revalidatePath("/whatsapp");
   return { ok: true };
+}
+
+/** Modelos aprovados que este número oficial pode enviar. */
+export async function modelosDoNumero(conexaoId: string): Promise<{ modelos: ModeloPronto[]; erro?: string }> {
+  const u = await requireModule("whatsapp", "edit");
+  const cx = await conexao(String(conexaoId));
+  if (!cx || cx.tipo !== "oficial" || !(await podeUsar(u, cx.id))) return { modelos: [], erro: "Escolha um número oficial seu." };
+  try {
+    const cfg = await configOficial(cx);
+    if (!cfg) return { modelos: [], erro: "API oficial não configurada na aba Integrações." };
+    return { modelos: await listarModelos(cfg) };
+  } catch (e) {
+    return { modelos: [], erro: e instanceof Error ? e.message : "Não consegui buscar os modelos." };
+  }
+}
+
+export async function enviarModeloAcao(_p: SendState, form: FormData): Promise<SendState> {
+  const u = await requireModule("whatsapp", "edit");
+  const cx = await conexao(String(form.get("conexao") ?? ""));
+  if (!cx || cx.tipo !== "oficial" || !(await podeUsar(u, cx.id))) return { ok: false, message: "Você só pode enviar pelo seu número oficial." };
+  // Conversa aberta: usa a chave dela. Número digitado: completa com o 55 quando for do Brasil.
+  const digitado = String(form.get("numero") ?? "");
+  const comCodigoDoPais = digitado.trim().startsWith("+");
+  const chat = form.get("chat") ? chatKey(String(form.get("chat"))) : (comCodigoDoPais ? null : normalizarTelefone(digitado)) ?? digitado.replace(/\D/g, "");
+  if (!/^\d{10,15}$/.test(chat)) return { ok: false, message: "Informe o número do cliente com DDD." };
+  const [nome, idioma] = String(form.get("modelo") ?? "").split("|");
+  if (!nome || !idioma) return { ok: false, message: "Escolha o modelo." };
+  const valores = Object.fromEntries([...form.entries()].filter(([k]) => k.startsWith("var_")).map(([k, v]) => [k.slice(4), String(v)]));
+  try {
+    let midia: Midia | undefined;
+    const arq = form.get("arquivo");
+    if (arq instanceof File && arq.size > 0) {
+      if (arq.size > MAX_MIDIA) return { ok: false, message: "Arquivo grande demais (máximo 16 MB)." };
+      midia = { buffer: Buffer.from(await arq.arrayBuffer()), mime: arq.type, nome: arq.name, tipo: tipoDoMime(arq.type) };
+    }
+    await sendMessage(chat, "", "humano", { userId: u.id, conexao: cx.id, midia, modelo: { nome, idioma, valores } });
+    await audit(u.id, "whatsapp.modelo.enviar", `${nome} → ${chat}`).catch((e) => console.error("auditoria:", e instanceof Error ? e.message : e));
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "Falha ao enviar." };
+  }
+  revalidatePath("/whatsapp");
+  return { ok: true, message: "Modelo enviado." };
 }
 
 export async function alternarIAConversa(form: FormData) {
@@ -168,11 +213,12 @@ export async function salvarOficial(_p: SendState, form: FormData): Promise<Send
   const token = String(form.get("token") ?? "").trim();
   const dono = String(form.get("userId") ?? "") || null;
   const numero = String(form.get("numero") ?? "").replace(/\D/g, "") || null;
+  const wabaId = String(form.get("wabaId") ?? "").replace(/\D/g, "") || null;
   if (!nome) return { ok: false, message: "Dê um nome para o número (ex.: Comercial, Loja do Asfalto)." };
   if (pid.length < 8) return { ok: false, message: "Informe o ID do número de telefone (Meta › WhatsApp › Configuração da API)." };
   const outro = await db.query.waConexoes.findFirst({ where: eq(K.phoneNumberId, pid) });
   if (outro && outro.id !== id) return { ok: false, message: `Esse ID já está cadastrado como "${outro.nome}".` };
-  const dados = { nome, phoneNumberId: pid, userId: dono, numero, ...(token ? { tokenCripto: encrypt(token) } : {}) };
+  const dados = { nome, phoneNumberId: pid, userId: dono, numero, wabaId, ...(token ? { tokenCripto: encrypt(token) } : {}) };
   if (id) {
     const cx = await conexao(id);
     if (!cx || cx.tipo !== "oficial") return { ok: false, message: "Número não encontrado." };

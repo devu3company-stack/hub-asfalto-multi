@@ -37,5 +37,24 @@ export function renderizar(texto: string, c: { nome: string | null; empresa: str
   return t.replace(/[ \t]{2,}/g, " ").replace(/ ([,.!?])/g, "$1").trim();
 }
 
+/** A mensagem inteira é um pedido para sair (texto digitado ou botão de um modelo). */
+export const pediuParaSair = (texto: string) =>
+  /^\s*(sair|parar|pare|stop|não quero mais|nao quero mais|descadastrar|sair da lista|parar promoções|parar promocoes|parar de receber|não quero receber|nao quero receber|stop promotions)\s*[.!]*\s*$/i.test(texto);
+
+/** O mesmo celular brasileiro com e sem o 9: o WhatsApp pode informar de um jeito e a planilha de outro. */
+export function variantesTelefone(chat: string) {
+  const com = chat.match(/^55(\d{2})9([6-9]\d{7})$/);
+  if (com) return [chat, `55${com[1]}${com[2]}`];
+  const sem = chat.match(/^55(\d{2})([6-9]\d{7})$/);
+  return sem ? [chat, `55${sem[1]}9${sem[2]}`] : [chat];
+}
+
+/** Variáveis usadas no texto para as quais este contato não tem dado. */
+export function variaveisSemDado(texto: string, c: { nome: string | null; empresa: string | null; vars: Record<string, string> }) {
+  const nome = (c.nome ?? "").trim();
+  const v: Record<string, string> = { ...c.vars, nome, primeiro_nome: nome.split(/\s+/)[0] ?? "", empresa: (c.empresa ?? "").trim() };
+  return [...new Set([...texto.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((m) => m[1]))].filter((k) => !v[k]?.trim());
+}
+
 export const RODAPE = "\n\n_Se não quiser receber mais mensagens, responda SAIR._";
 

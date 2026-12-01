@@ -157,6 +157,7 @@ export const waConexoes = pgTable("wa_conexoes", {
   numero: text("numero"),
   phoneNumberId: text("phone_number_id"), // API oficial: ID do número na Meta
   tokenCripto: text("token_cripto"), // API oficial: token próprio deste número (opcional, criptografado)
+  wabaId: text("waba_id"), // API oficial: conta do WhatsApp Business, se for diferente da de Integrações (modelos de mensagem)
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -584,6 +585,8 @@ export const disparos = pgTable("disparos", {
   midiaMime: text("midia_mime"),
   midiaNome: text("midia_nome"),
   rodapeSair: boolean("rodape_sair").notNull().default(true),
+  /** Preenchido = o disparo usa um modelo aprovado da API oficial (os valores aceitam {{primeiro_nome}} etc.). */
+  modelo: jsonb("modelo").$type<{ nome: string; idioma: string; valores: Record<string, string> }>(),
   conexoes: text("conexoes").array().notNull().default([]), // números que disparam (revezando)
   intervaloMin: integer("intervalo_min").notNull().default(40), // segundos entre mensagens, por número
   intervaloMax: integer("intervalo_max").notNull().default(90),
@@ -608,7 +611,7 @@ export const disparoContatos = pgTable("disparo_contatos", {
   nome: text("nome"),
   empresa: text("empresa"),
   vars: jsonb("vars").$type<Record<string, string>>().notNull().default({}),
-  status: text("status").notNull().default("pendente"), // pendente | enviando | enviado | falhou | pulado
+  status: text("status").notNull().default("pendente"), // pendente | enviando | enviado | falhou | pulado | incerto
   conexaoId: text("conexao_id"),
   erro: text("erro"),
   enviadoEm: timestamp("enviado_em", { withTimezone: true }),

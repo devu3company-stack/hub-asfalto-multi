@@ -1,38 +1,15 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import ActionForm from "@/components/ActionForm";
-import { GATILHOS, GRUPOS, PASSOS, VARIAVEIS, novoId, type Campo, type Passo } from "@/lib/automacoes/definicoes";
+import { GATILHOS, GRUPOS, PASSOS, VARIAVEIS, novoPasso, type Passo } from "@/lib/automacoes/definicoes";
 import { salvar } from "../actions";
+import CampoInput from "./CampoInput";
+import Fluxo from "./Fluxo";
 
 import type { EnvioAutomacao } from "@/db/schema";
 
 type Dados = { nome: string; grupo: string; ativa: boolean; gatilho: string; gatilhoConfig: Record<string, unknown>; passos: Passo[]; envio: EnvioAutomacao };
 type Opcao = { id: string; nome: string; detalhe?: string };
-
-function CampoInput({ c, valor, onChange, etapas, lojas, idBase }: { c: Campo; valor: unknown; onChange: (v: unknown) => void; etapas: string[]; lojas: { id: string; nome: string }[]; idBase: string }) {
-  const id = `${idBase}-${c.k}`;
-  const v = valor ?? c.padrao ?? "";
-  const rot = <label htmlFor={id} className="label">{c.rotulo}</label>;
-  switch (c.tipo) {
-    case "textarea":
-      return <div className="sm:col-span-2">{rot}<textarea id={id} rows={4} value={String(v)} onChange={(e) => onChange(e.target.value)} className="input h-auto py-2" /></div>;
-    case "palavras":
-      return <div className="sm:col-span-2">{rot}<textarea id={id} rows={4} value={((v as string[]) || []).join("\n")} onChange={(e) => onChange(e.target.value.split("\n"))} className="input h-auto py-2" />
-        {c.ajuda && <p className="text-xs text-graphite-muted mt-1">{c.ajuda}</p>}</div>;
-    case "numero":
-      return <div>{rot}<input id={id} inputMode="numeric" value={String(v)} onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value.replace(",", ".")) || 0)} className="input" /></div>;
-    case "bool":
-      return <label className="flex items-center gap-2 text-sm min-h-[44px] sm:col-span-2"><input id={id} type="checkbox" checked={!!v} onChange={(e) => onChange(e.target.checked)} className="w-5 h-5 accent-[#E87722]" />{c.rotulo}</label>;
-    case "etapa":
-      return <div>{rot}<select id={id} value={String(v)} onChange={(e) => onChange(e.target.value)} className="input"><option value="">—</option>{etapas.map((x) => <option key={x}>{x}</option>)}</select></div>;
-    case "loja":
-      return <div>{rot}<select id={id} value={String(v)} onChange={(e) => onChange(e.target.value)} className="input"><option value="">Todas</option>{lojas.map((l) => <option key={l.id} value={l.id}>{l.nome}</option>)}</select></div>;
-    case "select":
-      return <div>{rot}<select id={id} value={String(v)} onChange={(e) => onChange(e.target.value)} className="input"><option value="">—</option>{c.opcoes?.map((o) => <option key={o.v} value={o.v}>{o.r}</option>)}</select></div>;
-    default:
-      return <div>{rot}<input id={id} value={String(v)} onChange={(e) => onChange(e.target.value)} className="input" /></div>;
-  }
-}
 
 export default function Editor({ id, inicial, etapas, lojas, numeros, contas }: { id: string; inicial: Dados; etapas: string[]; lojas: { id: string; nome: string }[]; numeros: Opcao[]; contas: Opcao[] }) {
   const [d, setD] = useState<Dados>(inicial);
@@ -44,6 +21,10 @@ export default function Editor({ id, inicial, etapas, lojas, numeros, contas }: 
   const setEnv = (p: Partial<EnvioAutomacao>) => set({ envio: { ...env, ...p } });
   const usaWpp = d.gatilho === "whatsapp.mensagem" || d.passos.some((s) => ["whatsapp", "orcamento", "enviar_manual", "responder_ia", "pesquisa_nps"].includes(s.tipo));
   const usaEmail = d.passos.some((s) => s.tipo === "email");
+  // A forma de ver é preferência de quem está usando: fica só no navegador.
+  const [visao, setVisao] = useState<"regras" | "fluxo">("regras");
+  useEffect(() => { try { if (localStorage.getItem("automacoes.visao") === "fluxo") setVisao("fluxo"); } catch { /* sem armazenamento */ } }, []);
+  const trocarVisao = (v: "regras" | "fluxo") => { setVisao(v); try { localStorage.setItem("automacoes.visao", v); } catch { /* sem armazenamento */ } };
 
   return (
     <ActionForm action={salvar} label="Salvar automação">
@@ -56,7 +37,19 @@ export default function Editor({ id, inicial, etapas, lojas, numeros, contas }: 
         <label className="flex items-center gap-2 font-semibold min-h-[44px]"><input type="checkbox" checked={d.ativa} onChange={(e) => set({ ativa: e.target.checked })} className="w-5 h-5 accent-[#1E8A44]" />Automação ligada</label>
       </section>
 
-      <section className="card flex flex-col gap-3 border-l-4 border-l-brand">
+      <div role="group" aria-label="Forma de ver a automação" className="flex gap-2">
+        {([["regras", "Lista de regras"], ["fluxo", "Fluxo visual"]] as const).map(([v, r]) => (
+          <button key={v} type="button" aria-pressed={visao === v} onClick={() => trocarVisao(v)}
+            className={`px-4 h-11 rounded-full text-sm font-semibold ${visao === v ? "bg-graphite-dark text-white" : "bg-white border border-surface-line"}`}>{r}</button>
+        ))}
+      </div>
+
+      {visao === "fluxo" && (
+        <Fluxo gatilho={d.gatilho} gatilhoConfig={d.gatilhoConfig} passos={d.passos} etapas={etapas} lojas={lojas}
+          onGatilho={(gatilho, gatilhoConfig) => set({ gatilho, gatilhoConfig })} onPassos={(passos) => set({ passos })} />
+      )}
+
+      {visao === "regras" && <section className="card flex flex-col gap-3 border-l-4 border-l-brand">
         <h2 className="font-display font-bold text-lg">Quando</h2>
         <div className="grid sm:grid-cols-2 gap-3">
           <div className="sm:col-span-2"><label htmlFor="gatilho" className="label">Gatilho</label>
@@ -66,7 +59,7 @@ export default function Editor({ id, inicial, etapas, lojas, numeros, contas }: 
           {g?.campos.map((c) => <CampoInput key={c.k} c={c} idBase="g" valor={d.gatilhoConfig[c.k]} etapas={etapas} lojas={lojas}
             onChange={(v) => set({ gatilhoConfig: { ...d.gatilhoConfig, [c.k]: v } })} />)}
         </div>
-      </section>
+      </section>}
 
       <section className="card flex flex-col gap-3 border-l-4 border-l-[#2563EB]">
         <h2 className="font-display font-bold text-lg">Envio e identificação</h2>
@@ -123,7 +116,7 @@ export default function Editor({ id, inicial, etapas, lojas, numeros, contas }: 
         </p>
       </section>
 
-      <ol className="flex flex-col gap-3">
+      {visao === "regras" && <ol className="flex flex-col gap-3">
         {d.passos.map((s, i) => {
           const def = PASSOS[s.tipo];
           return (
@@ -151,8 +144,8 @@ export default function Editor({ id, inicial, etapas, lojas, numeros, contas }: 
             </li>
           );
         })}
-      </ol>
-      <button type="button" onClick={() => set({ passos: [...d.passos, { id: novoId(), tipo: "whatsapp", config: {} }] })} className="btn-outline h-11 w-fit">+ Adicionar passo</button>
+      </ol>}
+      {visao === "regras" && <button type="button" onClick={() => set({ passos: [...d.passos, novoPasso("whatsapp")] })} className="btn-outline h-11 w-fit">+ Adicionar passo</button>}
     </ActionForm>
   );
 }

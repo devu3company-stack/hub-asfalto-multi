@@ -4,7 +4,7 @@ import type { Config } from "../integrations/store";
 import type { Midia, TipoMidia } from "./midia";
 
 /** WhatsApp Cloud API (API oficial da Meta). */
-const graph = (cfg: Config) => `https://graph.facebook.com/${cfg.apiVersion || "v21.0"}`;
+export const graph = (cfg: Config) => `https://graph.facebook.com/${cfg.apiVersion || "v21.0"}`;
 
 export async function testOficial(cfg: Config) {
   if (!cfg.phoneNumberId || !cfg.accessToken) throw new Error("Informe o ID do número e o token de acesso.");
@@ -19,7 +19,7 @@ export async function testOficial(cfg: Config) {
 const TIPO_META: Record<TipoMidia, string> = { imagem: "image", audio: "audio", video: "video", documento: "document", figurinha: "sticker" };
 
 /** Sobe o arquivo para a Meta e devolve o id da mídia. */
-async function subirMidia(cfg: Config, m: Midia) {
+export async function subirMidia(cfg: Config, m: Midia) {
   const fd = new FormData();
   fd.append("messaging_product", "whatsapp");
   fd.append("type", m.mime.split(";")[0]);
@@ -49,19 +49,37 @@ export async function oficialSend(cfg: Config, to: string, text: string, midia?:
     if (t === "document") obj.filename = midia.nome || "arquivo";
     msg = { type: t, [t]: obj };
   }
+  return enviarParaMeta(cfg, to, msg);
+}
+
+const ERROS: Record<number, string> = {
+  131047: "Fora da janela de 24h da API oficial: o cliente precisa mandar mensagem antes, ou envie um modelo aprovado.",
+  132000: "A quantidade de campos preenchidos não bate com o modelo. Atualize a página e preencha de novo.",
+  132001: "Este modelo não existe nesta conta ou neste idioma. Confira o modelo e o ID da conta (WABA).",
+  132015: "A Meta pausou este modelo por baixa qualidade. Escolha outro.",
+  132016: "A Meta desativou este modelo. Escolha outro.",
+};
+
+/** A Meta não confirmou nem recusou: a mensagem pode ter saído. */
+export class EnvioIncerto extends Error {
+  constructor() { super("A Meta não confirmou o envio: a mensagem pode ter saído. Confira com o cliente antes de enviar de novo."); this.name = "EnvioIncerto"; }
+}
+
+/** Envio pela Cloud API (texto, arquivo ou modelo). */
+export async function enviarParaMeta(cfg: Config, to: string, msg: Record<string, unknown>): Promise<{ id?: string }> {
   const r = await fetch(`${graph(cfg)}/${cfg.phoneNumberId}/messages`, {
     method: "POST",
     headers: { Authorization: `Bearer ${cfg.accessToken}`, "Content-Type": "application/json" },
     body: JSON.stringify({ messaging_product: "whatsapp", to: to.replace(/\D/g, ""), ...msg }),
     cache: "no-store",
-  });
+    signal: AbortSignal.timeout(30000),
+  }).catch(() => { throw new EnvioIncerto(); });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) {
-    const msg = data?.error?.message ?? `Meta respondeu ${r.status}`;
-    // 131047: fora da janela de 24h — só template aprovado pode ser enviado.
-    if (data?.error?.code === 131047) throw new Error("Fora da janela de 24h da API oficial: o cliente precisa mandar mensagem antes, ou use um template aprovado.");
-    throw new Error(msg);
+  if (r.status >= 500 && !data?.error?.code) throw new EnvioIncerto();
+  if (!r.ok && /Paid Message Account/i.test(data?.error?.message ?? "")) {
+    throw new Error("Erro #10 da Meta: o token não tem acesso à conta que paga as mensagens deste número. No Business Manager, dê ao usuário do sistema acesso à conta do WhatsApp e confira a forma de pagamento e os parceiros.");
   }
+  if (!r.ok) throw new Error(ERROS[data?.error?.code as number] ?? data?.error?.message ?? `Meta respondeu ${r.status}`);
   return { id: data?.messages?.[0]?.id };
 }
 

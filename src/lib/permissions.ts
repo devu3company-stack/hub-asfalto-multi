@@ -64,6 +64,15 @@ export function can(role: Role, module: ModuleKey, need: Exclude<Access, "none">
   return a === "edit";
 }
 
+/**
+ * Fila de aprovação: a pessoa só envia pelo próprio número ou por um número da empresa (sem dono).
+ * O administrador envia por qualquer um. `numero` indefinido = número que não existe mais.
+ */
+export function podeAprovarPor(u: { id: string; role: Role }, numero: { userId: string | null } | undefined) {
+  if (u.role === "ADMIN") return true;
+  return !!numero && (numero.userId === null || numero.userId === u.id);
+}
+
 export function firstAllowedHref(role: Role) {
   return MODULES.find((m) => can(role, m.key))?.href ?? "/login";
 }

@@ -84,7 +84,7 @@ export default async function ConfigWhatsApp() {
               <span className="text-sm text-graphite">· IA {c.iaLigada ? "ligada" : "desligada"}</span>
             </summary>
             <div className="mt-3 flex flex-col gap-3">
-              <OficialForm n={{ id: c.id, nome: c.nome, phoneNumberId: c.phoneNumberId, numero: c.numero, userId: c.userId, temToken: !!c.tokenCripto }} usuarios={usuarios} />
+              <OficialForm n={{ id: c.id, nome: c.nome, phoneNumberId: c.phoneNumberId, numero: c.numero, userId: c.userId, wabaId: c.wabaId, temToken: !!c.tokenCripto }} usuarios={usuarios} />
               <div className="flex flex-wrap gap-3">
                 <form action={alternarIA}><input type="hidden" name="conexao" value={c.id} /><button className="btn-outline h-9 px-3 text-sm">{c.iaLigada ? "Desligar IA e automações" : "Ligar IA e automações"}</button></form>
                 <form action={removerOficial}><input type="hidden" name="conexao" value={c.id} /><button className="text-sm text-[#A0261C] font-semibold min-h-[36px]">Remover número</button></form>

@@ -101,6 +101,7 @@ export const PROVIDERS: ProviderDef[] = [
       { key: "appSecret", label: "Chave secreta do app", secret: true, help: "Meta for Developers › seu app › Configurações › Básico." },
       { key: "verifyToken", label: "Token de verificação do webhook", help: "Invente uma palavra e use a mesma no cadastro do webhook na Meta." },
       { key: "apiVersion", label: "Versão da API", placeholder: "v21.0", optional: true },
+      { key: "wabaId", label: "ID da conta do WhatsApp Business (WABA)", optional: true, placeholder: "Ex.: 123456789012345", help: "Necessário para usar modelos de mensagem. Fica em Meta for Developers › seu app › WhatsApp › Configuração da API. O token precisa da permissão whatsapp_business_management." },
     ],
   },
   {

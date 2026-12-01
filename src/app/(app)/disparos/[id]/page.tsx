@@ -6,6 +6,8 @@ import { db, schema } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { enviadosHoje, ORIGENS, dentroDaJanela } from "@/lib/disparos";
 import { qrSessoes } from "@/lib/whatsapp/gateway";
+import { configOficial, conexoesConectadas } from "@/lib/whatsapp/conexoes";
+import { listarModelos } from "@/lib/whatsapp/modelos-meta";
 import { PageHeader, Badge } from "@/components/ui";
 import ActionForm from "@/components/ActionForm";
 import Configuracao from "./Configuracao";
@@ -17,7 +19,7 @@ const STATUS: Record<string, { r: string; t: "gray" | "blue" | "yellow" | "green
   rascunho: { r: "Rascunho", t: "gray" }, enviando: { r: "Enviando", t: "blue" }, pausado: { r: "Pausado", t: "yellow" },
   concluido: { r: "Concluído", t: "green" }, cancelado: { r: "Cancelado", t: "gray" },
 };
-const SC: Record<string, string> = { pendente: "Na fila", enviando: "Enviando", enviado: "Enviado", falhou: "Falhou", pulado: "Pulado" };
+const SC: Record<string, string> = { pendente: "Na fila", enviando: "Enviando", enviado: "Enviado", falhou: "Falhou", pulado: "Pulado", incerto: "Conferir (pode ter saído)" };
 
 export default async function Disparo({ params, searchParams }: { params: { id: string }; searchParams: { ver?: string } }) {
   const user = await requireModule("disparos");
@@ -34,8 +36,17 @@ export default async function Disparo({ params, searchParams }: { params: { id: 
   ]);
   const c = Object.fromEntries(contagem.map((x) => [x.status, x.n])) as Record<string, number>;
   const total = Object.values(c).reduce((a, b) => a + b, 0);
-  const feitos = (c.enviado ?? 0) + (c.pulado ?? 0) + (c.falhou ?? 0);
-  const numeros = await Promise.all(conexoes.filter((x) => x.tipo === "qr").map(async (x) => ({ id: x.id, nome: x.nome, conectado: sessoes[x.id]?.status === "conectado", hoje: await enviadosHoje(x.id) })));
+  const feitos = (c.enviado ?? 0) + (c.pulado ?? 0) + (c.falhou ?? 0) + (c.incerto ?? 0);
+  const oficiaisOk = new Set(editor && conexoes.some((x) => x.tipo === "oficial") ? (await conexoesConectadas()).map((x) => x.id) : []);
+  const numeros = await Promise.all(conexoes.map(async (x) => {
+    const base = { id: x.id, nome: x.nome, oficial: x.tipo === "oficial", hoje: await enviadosHoje(x.id) };
+    if (x.tipo !== "oficial") return { ...base, conectado: sessoes[x.id]?.status === "conectado", waba: "", modelos: [], erroModelos: "" };
+    // Modelos aprovados da conta deste número (a lista fica guardada por 2 minutos).
+    const cfg = editor ? await configOficial(x) : null;
+    const r = cfg ? await listarModelos(cfg).then((modelos) => ({ modelos, erro: "" }), (e: unknown) => ({ modelos: [], erro: e instanceof Error ? e.message : "Não consegui buscar os modelos." }))
+      : { modelos: [], erro: "API oficial não configurada na aba Integrações." };
+    return { ...base, conectado: oficiaisOk.has(x.id), waba: String(cfg?.wabaId ?? ""), modelos: r.modelos, erroModelos: r.erro };
+  }));
   const colunas = primeiro ? Object.keys(primeiro.vars) : [];
   const fmtLocal = (dt: Date | null) => (dt ? new Date(dt.getTime() - 3 * 3600_000).toISOString().slice(0, 16) : "");
 
@@ -52,10 +63,11 @@ export default async function Disparo({ params, searchParams }: { params: { id: 
           <span className="bg-[#D0342C]" style={{ width: `${total ? ((c.falhou ?? 0) / total) * 100 : 0}%` }} />
         </div>
         <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
-          {(["enviado", "pendente", "pulado", "falhou"] as const).map((s) => (
+          {(["enviado", "pendente", "pulado", "falhou", ...(c.incerto ? ["incerto" as const] : [])] as const).map((s) => (
             <Link key={s} href={`/disparos/${d.id}?ver=${s}`} className="hover:underline"><strong>{(c[s] ?? 0).toLocaleString("pt-BR")}</strong> {SC[s].toLowerCase()}{s === "pulado" ? " (sem WhatsApp ou pediram para sair)" : ""}</Link>
           ))}
         </div>
+        {d.modelo && <p className="text-sm text-graphite">Modelo <strong>{d.modelo.nome}</strong> ({d.modelo.idioma}) pela API oficial. &quot;Enviado&quot; quer dizer que a Meta aceitou a mensagem; falhas de entrega depois disso não aparecem aqui.</p>}
         {d.status === "pausado" && d.motivoPausa && <p role="status" className="text-sm text-[#7A5A00] bg-[#FBF0CC] rounded-xl p-3">{d.motivoPausa}</p>}
         {d.status === "enviando" && !dentroDaJanela(d) && <p className="text-sm text-graphite">Fora do horário de envio agora ({d.janelaInicio}h–{d.janelaFim}h). Continua sozinho no próximo horário.</p>}
         {d.status === "enviando" && d.inicioEm && d.inicioEm > new Date() && <p className="text-sm text-graphite">Agendado para {d.inicioEm.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}.</p>}
@@ -77,7 +89,7 @@ export default async function Disparo({ params, searchParams }: { params: { id: 
           exemplo={primeiro ? { nome: primeiro.nome, empresa: primeiro.empresa, vars: primeiro.vars } : { nome: "Carlos Souza", empresa: "Construtora Exemplo", vars: {} }}
           d={{ id: d.id, nome: d.nome, mensagens: d.mensagens, rodapeSair: d.rodapeSair, conferirNumero: d.conferirNumero, conexoes: d.conexoes,
             intervaloMin: d.intervaloMin, intervaloMax: d.intervaloMax, loteTamanho: d.loteTamanho, lotePausa: d.lotePausa, limiteDia: d.limiteDia,
-            janelaInicio: d.janelaInicio, janelaFim: d.janelaFim, sabado: d.sabado, domingo: d.domingo, inicioEm: fmtLocal(d.inicioEm), midiaNome: d.midiaNome }} />
+            janelaInicio: d.janelaInicio, janelaFim: d.janelaFim, sabado: d.sabado, domingo: d.domingo, inicioEm: fmtLocal(d.inicioEm), midiaNome: d.midiaNome, modelo: d.modelo }} />
       )}
 
       <section className="card flex flex-col gap-4">

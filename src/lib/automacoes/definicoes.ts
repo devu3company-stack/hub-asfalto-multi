@@ -43,7 +43,7 @@ export const GATILHOS: Record<string, { rotulo: string; descricao: string; campo
     campos: [{ k: "loja", rotulo: "Loja", tipo: "loja" }],
   },
   "carrinho.abandonado": {
-    rotulo: "Carrinho abandonado",
+    rotulo: "Checkout abandonado (carrinho)",
     descricao: "Quando o cliente começa a compra e não finaliza em",
     campos: [{ k: "horas", rotulo: "Horas", tipo: "numero", padrao: 2 }, { k: "minutos", rotulo: "Minutos", tipo: "numero", padrao: 0 }, { k: "loja", rotulo: "Loja", tipo: "loja" }],
   },
@@ -187,8 +187,8 @@ export const MODELOS: Modelo[] = [
   },
   // ── Remarketing e pós-venda ──
   {
-    chave: "rmkt_carrinho", grupo: "remarketing", nome: "Carrinho abandonado no WhatsApp",
-    descricao: "2 horas depois do carrinho abandonado, chama no WhatsApp com o link; tenta de novo no dia seguinte. (O e-mail continua no E-mail marketing.)",
+    chave: "rmkt_carrinho", grupo: "remarketing", nome: "Checkout abandonado no WhatsApp",
+    descricao: "2 horas depois do checkout abandonado, chama no WhatsApp com o link; tenta de novo no dia seguinte. (O e-mail continua no E-mail marketing.)",
     gatilho: "carrinho.abandonado", gatilhoConfig: { horas: 2 },
     passos: [
       p("whatsapp", { texto: "Oi, {{primeiro_nome}}! Vi que você separou alguns itens na {{loja}} e não finalizou. Ficou alguma dúvida de frete ou prazo? Seu carrinho: {{link_carrinho}}" }),
@@ -223,6 +223,32 @@ export function novoId() {
   return Math.random().toString(36).slice(2, 10);
 }
 
+/** Passo novo já com os valores padrão que aparecem nos campos. */
+export function novoPasso(tipo: string): Passo {
+  const config = Object.fromEntries((PASSOS[tipo]?.campos ?? []).filter((c) => c.padrao !== undefined).map((c) => [c.k, c.padrao]));
+  return { id: novoId(), tipo, config };
+}
+
+/** Move o item da posição `de` para o vão `vao` (0 = antes do primeiro; lista.length = depois do último). */
+export function moverParaVao<T>(lista: T[], de: number, vao: number): T[] {
+  if (de < 0 || de >= lista.length || vao < 0 || vao > lista.length || vao === de || vao === de + 1) return lista;
+  const nova = [...lista];
+  const [item] = nova.splice(de, 1);
+  nova.splice(vao > de ? vao - 1 : vao, 0, item);
+  return nova;
+}
+
+/** O que falta preencher num passo (aviso na caixinha do fluxo). */
+export function pendenciaDoPasso(s: { tipo: string; config: Record<string, unknown> }) {
+  const vazio = (k: string) => !String(s.config?.[k] ?? "").trim();
+  if (s.tipo === "whatsapp" && vazio("texto")) return "Falta a mensagem";
+  if (s.tipo === "email" && (vazio("assunto") || vazio("texto"))) return "Falta o assunto ou o texto";
+  if (s.tipo === "esperar" && !["dias", "horas", "minutos"].some((k) => Number(s.config?.[k]) > 0)) return "Falta o tempo de espera";
+  if (s.tipo === "mover_etapa" && vazio("etapa")) return "Falta escolher a etapa";
+  if (s.tipo === "tag" && vazio("tag")) return "Falta a etiqueta";
+  return null;
+}
+
 /** Resumo de um passo em uma linha (lista de regras e caixinhas do fluxo). */
 export function resumoPasso(s: { tipo: string; config: Record<string, unknown> }) {
   const c = s.config ?? {};
@@ -248,7 +274,7 @@ export function resumoGatilho(g: string, cfg: Record<string, unknown>) {
     case "whatsapp.mensagem": { const ps = (cfg.palavras as string[] | undefined) ?? []; return ps.length ? `Mensagem com "${ps.slice(0, 3).join('", "')}"${ps.length > 3 ? "…" : ""}` : "Qualquer mensagem no WhatsApp"; }
     case "crm.etapa": return `Negociação entrou em "${cfg.etapa ?? "?"}"`;
     case "crm.parado": return `Negociação parada há ${cfg.dias ?? 5} dias${cfg.etapa ? ` em "${cfg.etapa}"` : ""}`;
-    case "carrinho.abandonado": { const m = minutosCarrinho(cfg); return `Carrinho abandonado há ${m >= 60 && m % 60 === 0 ? `${m / 60} h` : m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`}`; }
+    case "carrinho.abandonado": { const m = minutosCarrinho(cfg); return `Checkout abandonado há ${m >= 60 && m % 60 === 0 ? `${m / 60} h` : m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`}`; }
     case "cliente.inativo": return `${cfg.dias ?? 90} dias sem comprar`;
     case "entrega.status": return `Entrega: ${GATILHOS[g].campos[0].opcoes?.find((o) => o.v === cfg.status)?.r ?? cfg.status}`;
     default: return d.rotulo;

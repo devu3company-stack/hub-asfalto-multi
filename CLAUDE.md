@@ -13,7 +13,7 @@ Junta ERP Omie, Shopify, WhatsApp, CRM, fretes, entregas, e-mail marketing, auto
 
 ## Stack
 - Next.js 14 (App Router, `output: standalone`), Server Actions com `useFormState`, Tailwind
-- Drizzle ORM + postgres-js; migrações em `drizzle/` (0000–0016), rodadas por `scripts/migrate.ts`
+- Drizzle ORM + postgres-js; migrações em `drizzle/` (0000–0017), rodadas por `scripts/migrate.ts`
 - Gateway do WhatsApp em `whatsapp-gateway/index.mjs` (Baileys 6.7.x), container separado
 - Docker Compose: `docker-compose.yml` + `docker-compose.caddy.yml` (Caddy faz o HTTPS). Projeto compose: `hub-asfalto`
 - `src/instrumentation.ts` liga dois workers: e-mail + automações (a cada 60 s) e disparos (a cada 5 s)
@@ -93,6 +93,11 @@ Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
   - Pode haver vários números, cada um com dono e token próprio opcional.
   - O webhook `/api/webhooks/whatsapp-oficial` roteia pelo `phone_number_id` e ignora o número de teste da Meta (123456123).
   - Ele grava o "último aviso recebido" e **repassa** o corpo original, com `X-Hub-Signature-256`, para as URLs do setting `whatsapp.oficial.repassar`. Isso serve porque o número também é usado em outro CRM.
+- **Modelos de mensagem da API oficial** (`modelos.ts` sem servidor; `modelos-meta.ts` fala com a Meta):
+  - Precisam do `wabaId` (Integrações, ou por número em `wa_conexoes.waba_id`). O hub lista só os aprovados; a criação é no Gerenciador do WhatsApp.
+  - Envio na conversa e em "Nova" (`EnviarModelo.tsx`) e nos disparos (`disparos.modelo`). Marketing não sai para quem respondeu SAIR.
+  - Não envia autenticação, localização, carrossel, oferta por tempo limitado, catálogo, formulário nem copiar código.
+- Mídia das conversas: só imagem, áudio, vídeo e PDF abrem no navegador (`midia-exibir.ts`); o resto é baixado. Não afrouxar: o tipo vem de quem enviou.
 - Recursos:
   - Fotos, arquivos, vídeo e áudio gravado (ffmpeg em `midia.ts`).
   - Tela cheia, com as configurações em `/whatsapp/config`.
@@ -148,12 +153,17 @@ Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
   - Quem responde SAIR não recebe mais nada.
   - Gatilho por palavra-chave não repete antes de 12 h.
   - **Orçamento nunca vai direto**: entra na fila de aprovação do vendedor.
+  - Na fila, cada pessoa vê e envia o que sai pelo próprio número ou por número sem dono; o admin, tudo (`podeAprovarPor`).
 - Públicos de anúncio (Meta/Google) em `/automacoes/publicos`.
 - **Envio e identificação** por automação (coluna `automacoes.envio`):
   - Número do WhatsApp fixo: só reage às mensagens desse número e responde por ele, mesmo com a IA desligada lá.
   - Conta de e-mail.
   - Como chamar o cliente: `{{cliente}}`.
   - Como se identificar: `{{meu_nome}}` (dono do número, vendedor responsável ou texto fixo). Também há `{{empresa}}`.
+
+- **Editor em duas visões** (`Editor.tsx`): lista de regras ou fluxo visual (`Fluxo.tsx`), sobre a mesma sequência de passos (sem ramificações; as paradas aparecem como desvio).
+
+- **Checkouts abandonados** (`/automacoes/checkouts`, `src/lib/carrinhos*.ts`): diagnóstico (webhook, automações), busca na Shopify os de hoje e recoloca na fila só quem não recebeu nada. "Carrinho abandonado" no código = checkout abandonado da Shopify.
 
 ### Disparos em massa (`src/lib/disparos*.ts`, `src/app/(app)/disparos`) — perfil Marketing
 - Variáveis (nome, empresa), versões de texto (spintax) e vários números se revezando.
@@ -181,12 +191,13 @@ Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
    - Provável causa: o número é cobrado pelo parceiro do outro CRM.
    - Conferir em Business Suite → Contas do WhatsApp → Parceiros.
    - Se o número for só dele: token de usuário do sistema com `whatsapp_business_messaging` e `whatsapp_business_management`, mais forma de pagamento no Gerenciador do WhatsApp.
-2. Modelos de mensagem (templates) da API oficial, para disparos e conversas depois da janela de 24 h.
-3. Construtor visual de fluxos para as automações (fase 2).
+2. Modelos de mensagem: **implementados, falta testar com a conta real da Meta** (preencher o WABA). Fora do escopo: status de entrega (webhook `statuses`) e modelos dentro das automações.
+3. Construtor visual de fluxos: **feito** (sem ramificações; se precisarem de "se / senão", mudar o motor).
 4. Comparar com o "Inteligência Bot" (o chatbot que usam hoje no número principal). Esperando prints do cliente.
 5. Sistema de SEO (escopo não definido).
-6. Orçamentos que chegam por WhatsApp e Gmail, com aprovação do vendedor antes de enviar.
-7. Documento de como conectar cada integração.
+6. Orçamentos com aprovação do vendedor: pelo WhatsApp já funciona (automação "Pedido de preço / orçamento"). **Falta o Gmail**: definir a conta, a forma de acesso (OAuth ou IMAP com senha de app) e o que conta como pedido de orçamento.
+7. Documento das integrações: **feito** em `docs/conectar-integracoes.md`.
+8. Versões de API e apps externos (visto em 12/2026): Google Ads `v21` (padrão do código) desligado em 05/08/2026; Meta `v21.0` sai em 21/01/2027; Shopify não cria mais app com token fixo desde 01/01/2026 (loja nova precisa de ajuste no hub).
 
 ## Regras de trabalho
 - Nunca commitar `.env`, tokens ou senhas, nem repetir credenciais em respostas.

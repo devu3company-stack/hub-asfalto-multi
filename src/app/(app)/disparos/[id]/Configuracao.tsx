@@ -2,13 +2,16 @@
 import { useState } from "react";
 import ActionForm from "@/components/ActionForm";
 import { RITMOS, RODAPE, porHora, renderizar } from "@/lib/disparos-texto";
+import ModeloCampos, { ModeloSelect } from "@/components/ModeloCampos";
+import { idModelo, type ModeloPronto } from "@/lib/whatsapp/modelos";
 import { salvar } from "../actions";
 
-type Numero = { id: string; nome: string; conectado: boolean; hoje: number };
+type Numero = { id: string; nome: string; conectado: boolean; hoje: number; oficial: boolean; waba: string; modelos: ModeloPronto[]; erroModelos: string };
 type Dados = {
   id: string; nome: string; mensagens: string[]; rodapeSair: boolean; conferirNumero: boolean; conexoes: string[];
   intervaloMin: number; intervaloMax: number; loteTamanho: number; lotePausa: number; limiteDia: number;
   janelaInicio: number; janelaFim: number; sabado: boolean; domingo: boolean; inicioEm: string; midiaNome: string | null;
+  modelo: { nome: string; idioma: string; valores: Record<string, string> } | null;
 };
 
 export default function Configuracao({ d, numeros, exemplo, colunas, bloqueado, total }: { d: Dados; numeros: Numero[]; exemplo: { nome: string | null; empresa: string | null; vars: Record<string, string> }; colunas: string[]; bloqueado: boolean; total: number }) {
@@ -17,9 +20,18 @@ export default function Configuracao({ d, numeros, exemplo, colunas, bloqueado, 
   const [sel, setSel] = useState<string[]>(d.conexoes);
   const [rodape, setRodape] = useState(d.rodapeSair);
   const [prev, setPrev] = useState(0);
+  const [tipo, setTipo] = useState<"texto" | "modelo">(d.modelo ? "modelo" : "texto");
+  const [modeloId, setModeloId] = useState(d.modelo ? idModelo(d.modelo.nome, d.modelo.idioma) : "");
+  const [valores, setValores] = useState<Record<string, string>>(d.modelo?.valores ?? {});
+  const comModelo = tipo === "modelo";
+  const doTipo = numeros.filter((n) => n.oficial === comModelo);
+  const escolhidos = doTipo.filter((n) => sel.includes(n.id));
+  const referencia = escolhidos[0];
+  const modelo = referencia?.modelos.find((m) => m.id === modeloId);
+  const contasDiferentes = comModelo && new Set(escolhidos.map((n) => n.waba)).size > 1;
   const vars = ["{{primeiro_nome}}", "{{nome}}", "{{empresa}}", ...colunas.map((c) => `{{${c}}}`)];
   const ph = porHora(r);
-  const nums = Math.max(1, sel.length);
+  const nums = Math.max(1, escolhidos.length);
   const porDia = Math.min(r.limiteDia * nums, ph * nums * Math.max(1, d.janelaFim - d.janelaInicio));
   const dias = total ? Math.ceil(total / porDia) : 0;
 
@@ -34,6 +46,29 @@ export default function Configuracao({ d, numeros, exemplo, colunas, bloqueado, 
         <section className="card flex flex-col gap-3">
           <div><label htmlFor="nome" className="label">Nome do disparo</label><input id="nome" name="nome" defaultValue={d.nome} className="input" /></div>
           <h2 className="font-display font-bold text-lg">Mensagem</h2>
+          <div role="radiogroup" aria-label="Tipo de envio" className="flex flex-wrap gap-x-6 gap-y-1">
+            {([["texto", "Texto livre (número por QR code)"], ["modelo", "Modelo aprovado (API oficial, cobrado pela Meta)"]] as const).map(([v, r]) => (
+              <label key={v} className="flex items-center gap-2 text-sm min-h-[44px]">
+                <input type="radio" name="tipo" value={v} checked={tipo === v} onChange={() => setTipo(v)} className="w-5 h-5 accent-[#E87722]" />{r}</label>
+            ))}
+          </div>
+          {comModelo ? (
+            <div className="flex flex-col gap-3">
+              {!referencia && <p className="text-sm text-graphite">Escolha abaixo o número oficial para ver os modelos dele.</p>}
+              {referencia?.erroModelos && <p role="alert" className="text-sm text-[#A0261C]">{referencia.erroModelos}</p>}
+              {referencia && !referencia.erroModelos && !referencia.modelos.length && <p className="text-sm text-graphite">Nenhum modelo aprovado nesta conta.</p>}
+              {contasDiferentes && <p role="alert" className="text-sm text-[#A0261C]">Os números escolhidos são de contas diferentes. Cada conta tem os próprios modelos: escolha números da mesma conta.</p>}
+              {referencia && !!referencia.modelos.length && <ModeloSelect id="disparo-modelo" modelos={referencia.modelos} valor={modelo ? modeloId : ""} onChange={(v) => { setModeloId(v); setValores({}); }} />}
+              {modelo && (
+                <>
+                  <ModeloCampos key={modelo.id} idBase="disparo" modelo={modelo} valores={valores} onChange={setValores} arquivo="anexo" variaveis={vars}
+                    previa={Object.fromEntries(modelo.campos.map((c) => [c.chave, renderizar(valores[c.chave] ?? "", exemplo)]))} />
+                  {modelo.midia && d.midiaNome && <p className="text-sm">Arquivo atual: <strong>{d.midiaNome}</strong></p>}
+                  <p className="text-xs text-graphite-muted">Cada campo aceita variáveis. Contato sem o dado de algum campo é pulado. Para o cliente poder sair da lista, o próprio modelo precisa dizer &quot;responda SAIR&quot;.</p>
+                </>
+              )}
+            </div>
+          ) : (<>
           <p className="text-sm text-graphite">Escreva 2 ou 3 versões diferentes: o Hub sorteia uma para cada contato. Use <code>{"{Olá|Oi|Bom dia}"}</code> para variar palavras. Textos iguais para muita gente são o que mais derruba número.</p>
           {msgs.map((m, i) => (
             <div key={i} className="flex flex-col gap-1">
@@ -62,14 +97,15 @@ export default function Configuracao({ d, numeros, exemplo, colunas, bloqueado, 
               {msgs.filter((x) => x.trim()).length ? renderizar(msgs.filter((x) => x.trim())[prev % msgs.filter((x) => x.trim()).length], exemplo) + (rodape ? RODAPE : "") : "—"}
             </p>
           </div>
+          </>)}
         </section>
 
         <section className="card flex flex-col gap-3">
           <h2 className="font-display font-bold text-lg">Números que vão disparar</h2>
           <p className="text-sm text-graphite">Com mais de um número, o Hub reveza: cada número segue o próprio ritmo e o próprio limite diário.</p>
-          {!numeros.length && <p className="text-sm text-[#A0261C]">Nenhum número conectado. Os usuários conectam em WhatsApp → Meu WhatsApp.</p>}
+          {!doTipo.length && <p className="text-sm text-[#A0261C]">{comModelo ? "Nenhum número da API oficial cadastrado (WhatsApp › Configurar)." : "Nenhum número conectado. Os usuários conectam em WhatsApp → Meu WhatsApp."}</p>}
           <div className="flex flex-wrap gap-2">
-            {numeros.map((n) => (
+            {doTipo.map((n) => (
               <label key={n.id} className="cursor-pointer">
                 <input type="checkbox" name="conexoes" value={n.id} checked={sel.includes(n.id)} onChange={(e) => setSel(e.target.checked ? [...sel, n.id] : sel.filter((x) => x !== n.id))} className="peer sr-only" />
                 <span className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-xl border border-surface-line text-sm peer-checked:border-brand peer-checked:bg-brand-soft peer-focus-visible:ring-2 peer-focus-visible:ring-graphite-dark">
@@ -103,10 +139,10 @@ export default function Configuracao({ d, numeros, exemplo, colunas, bloqueado, 
           </div>
           <div className="grid sm:grid-cols-2 gap-3 items-end">
             <div><label htmlFor="inicioEm" className="label">Começar em (opcional)</label><input id="inicioEm" name="inicioEm" type="datetime-local" defaultValue={d.inicioEm} className="input" /></div>
-            <label className="flex items-center gap-2 text-sm min-h-[44px]"><input type="checkbox" name="conferirNumero" value="1" defaultChecked={d.conferirNumero} className="w-5 h-5 accent-[#E87722]" />Conferir se o número tem WhatsApp antes de enviar</label>
+            {!comModelo && <label className="flex items-center gap-2 text-sm min-h-[44px]"><input type="checkbox" name="conferirNumero" value="1" defaultChecked={d.conferirNumero} className="w-5 h-5 accent-[#E87722]" />Conferir se o número tem WhatsApp antes de enviar</label>}
           </div>
           <p className="text-sm bg-[#F8F7F6] rounded-xl p-3">
-            Ritmo: ~<strong>{ph}</strong> mensagens/hora por número{sel.length > 1 ? ` (${ph * sel.length}/h com ${sel.length} números)` : ""}, no máximo <strong>{r.limiteDia}</strong> por número por dia.
+            Ritmo: ~<strong>{ph}</strong> mensagens/hora por número{escolhidos.length > 1 ? ` (${ph * escolhidos.length}/h com ${escolhidos.length} números)` : ""}, no máximo <strong>{r.limiteDia}</strong> por número por dia.
             {total ? <> Esta lista ({total.toLocaleString("pt-BR")}) leva cerca de <strong>{dias} dia(s)</strong> de envio.</> : null}
             {r.intervaloMin < 20 && <span className="block text-[#A0261C] font-semibold mt-1">Intervalo abaixo de 20 segundos aumenta muito o risco de bloqueio.</span>}
             {r.limiteDia > 250 && <span className="block text-[#A0261C] font-semibold mt-1">Mais de 250 por dia só é seguro em número antigo, aquecido, e para quem já é cliente.</span>}

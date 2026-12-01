@@ -8,7 +8,7 @@ export type AutomacaoChave = "carrinho" | "poscompra" | "reativacao";
 
 export const AUTOMACOES: Record<AutomacaoChave, { nome: string; descricao: string; padrao: AutomacaoConfig }> = {
   carrinho: {
-    nome: "Carrinho abandonado",
+    nome: "Checkout abandonado (carrinho)",
     descricao: "Para quem começou a compra na loja e não finalizou. Para sozinho se a pessoa comprar.",
     padrao: {
       passos: [

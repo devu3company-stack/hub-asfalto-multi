@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { db, schema } from "@/lib/db";
 import { lerMidia } from "@/lib/whatsapp/midia";
+import { cabecalhosDaMidia } from "@/lib/whatsapp/midia-exibir";
 
 export const dynamic = "force-dynamic";
 
@@ -17,9 +18,8 @@ export async function GET(req: Request, { params }: { params: { arquivo: string 
   const nome = m.midiaNome || params.arquivo;
   return new NextResponse(new Uint8Array(buf), {
     headers: {
-      "Content-Type": (m.midiaMime ?? "application/octet-stream").split(";")[0],
+      ...cabecalhosDaMidia(m.midiaMime, nome, baixar),
       "Content-Length": String(buf.length),
-      "Content-Disposition": `${baixar ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(nome)}`,
       "Cache-Control": "private, max-age=86400",
       "Accept-Ranges": "none",
     },

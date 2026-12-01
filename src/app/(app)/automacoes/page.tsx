@@ -1,11 +1,12 @@
 import Link from "next/link";
-import { count, eq, sql } from "drizzle-orm";
+import { and, count, eq, sql } from "drizzle-orm";
 import { requireModule } from "@/lib/auth";
 import { db, schema } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { GRUPOS, MODELOS, resumoGatilho } from "@/lib/automacoes/definicoes";
 import { PageHeader, Badge } from "@/components/ui";
 import { alternar, criarEmBranco, usarModelo } from "./actions";
+import { filtroDeAprovacoes } from "@/lib/whatsapp/conexoes";
 
 export const dynamic = "force-dynamic";
 const A = schema.automacoes, X = schema.automacaoExecucoes;
@@ -14,12 +15,13 @@ export default async function Automacoes() {
   const user = await requireModule("automacoes");
   const editor = can(user.role, "automacoes", "edit");
   const desde = new Date(Date.now() - 30 * 86400_000);
+  const minhas = await filtroDeAprovacoes(user);
   const [lista, stats, [{ pend }]] = await Promise.all([
     db.query.automacoes.findMany({ orderBy: [A.grupo, A.nome] }),
     db.select({ id: X.automacaoId, andamento: sql<number>`count(*) filter (where ${X.status} in ('ativa','esperando','rodando'))::int`,
       feitas: sql<number>`count(*) filter (where ${X.status} = 'concluida' and ${X.createdAt} > ${desde.toISOString()}::timestamptz)::int`,
       erros: sql<number>`count(*) filter (where ${X.status} = 'erro')::int` }).from(X).groupBy(X.automacaoId),
-    db.select({ pend: count() }).from(schema.automacaoAprovacoes).where(eq(schema.automacaoAprovacoes.status, "pendente")),
+    db.select({ pend: count() }).from(schema.automacaoAprovacoes).where(and(eq(schema.automacaoAprovacoes.status, "pendente"), minhas)),
   ]);
   const st = new Map(stats.map((s) => [s.id, s]));
   const usados = new Set(lista.map((a) => a.modelo).filter(Boolean));
@@ -30,6 +32,7 @@ export default async function Automacoes() {
       <PageHeader title="Automações" subtitle="Quando acontecer algo no WhatsApp, no funil, na loja ou nas entregas, o Hub faz o próximo passo sozinho.">
         <div className="flex flex-wrap gap-2">
           <Link href="/automacoes/aprovar" className={pend ? "btn-primary h-9 px-4" : "btn-outline h-9 px-4"}>Aprovar mensagens{pend ? ` (${pend})` : ""}</Link>
+          {editor && <Link href="/automacoes/checkouts" className="btn-outline h-9 px-4">Checkouts abandonados</Link>}
           <Link href="/automacoes/publicos" className="btn-outline h-9 px-4">Públicos de anúncio</Link>
           {editor && <form action={criarEmBranco}><button className="btn-outline h-9 px-4">+ Em branco</button></form>}
         </div>

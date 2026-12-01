@@ -13,12 +13,10 @@ export function iniciarWorkerEmail() {
     if (ocupado) return;
     ocupado = true;
     try {
-      await rodarAutomacoes();
-      await processarFila();
-      await rotinasPedidos();
-      await rodarRegras();
-    } catch (e) {
-      console.error("worker de e-mail:", e instanceof Error ? e.message : e);
+      // Cada rotina por si: um erro numa não pode impedir as outras (ex.: as automações de checkout abandonado).
+      for (const [nome, rotina] of [["e-mail", rodarAutomacoes], ["fila de e-mail", processarFila], ["pedidos", rotinasPedidos], ["automações", rodarRegras]] as const) {
+        await rotina().catch((e: unknown) => console.error(`worker (${nome}):`, e instanceof Error ? e.message : e));
+      }
     } finally {
       ocupado = false;
     }

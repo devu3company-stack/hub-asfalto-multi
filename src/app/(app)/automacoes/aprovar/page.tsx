@@ -1,19 +1,21 @@
 import Link from "next/link";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { requireModule } from "@/lib/auth";
 import { db, schema } from "@/lib/db";
 import { PageHeader } from "@/components/ui";
 import ActionForm from "@/components/ActionForm";
 import { aprovar } from "../actions";
+import { filtroDeAprovacoes } from "@/lib/whatsapp/conexoes";
 
 export const dynamic = "force-dynamic";
 const AP = schema.automacaoAprovacoes;
 
 export default async function Aprovar() {
-  await requireModule("whatsapp", "edit");
+  const user = await requireModule("whatsapp", "edit");
+  const minhas = await filtroDeAprovacoes(user);
   const [pend, feitas] = await Promise.all([
-    db.query.automacaoAprovacoes.findMany({ where: eq(AP.status, "pendente"), orderBy: desc(AP.createdAt), with: { automacao: { columns: { nome: true } } } }),
-    db.query.automacaoAprovacoes.findMany({ where: eq(AP.status, "enviada"), orderBy: desc(AP.decididaEm), limit: 10 }),
+    db.query.automacaoAprovacoes.findMany({ where: and(eq(AP.status, "pendente"), minhas), orderBy: desc(AP.createdAt), with: { automacao: { columns: { nome: true } } } }),
+    db.query.automacaoAprovacoes.findMany({ where: and(eq(AP.status, "enviada"), minhas), orderBy: desc(AP.decididaEm), limit: 10 }),
   ]);
   return (
     <>

@@ -1,10 +1,11 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { and, count, eq, inArray } from "drizzle-orm";
+import { and, count, eq, inArray, ne } from "drizzle-orm";
 import { audit, requireModule } from "@/lib/auth";
 import { db, schema } from "@/lib/db";
-import { adicionarDaBase, importarLista } from "@/lib/disparos";
+import { adicionarDaBase, importarLista, modeloDaConexao } from "@/lib/disparos";
+import { arquivoServe, camposVazios, type ModeloPronto } from "@/lib/whatsapp/modelos";
 import { MAX_MIDIA, salvarMidia, tipoDoMime } from "@/lib/whatsapp/midia";
 import type { FormMsg } from "@/components/ActionForm";
 
@@ -22,6 +23,13 @@ async function editavel(id: string) {
   return d;
 }
 
+/** Todos os números do disparo com modelo precisam ser oficiais e da mesma conta (WABA). */
+async function conferirModelo(conexoes: string[], modelo: { nome: string; idioma: string }): Promise<ModeloPronto> {
+  const achados = await Promise.all(conexoes.map((c) => modeloDaConexao(c, modelo)));
+  if (new Set(achados.map((a) => a.waba)).size > 1) throw new Error("Escolha números da mesma conta do WhatsApp Business (WABA): cada conta tem os próprios modelos.");
+  return achados[0].modelo;
+}
+
 export async function criar() {
   const u = await requireModule("disparos", "edit");
   const [d] = await db.insert(D).values({ nome: `Disparo ${new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}`, criadoPor: u.id,
@@ -34,27 +42,48 @@ export async function salvar(_p: FormMsg, f: FormData): Promise<FormMsg> {
   const id = txt(f, "id");
   const d = await editavel(id);
   if (d.status === "enviando") return { ok: false, message: "Pause o disparo para editar." };
+  const comModelo = txt(f, "tipo") === "modelo";
   const mensagens = f.getAll("mensagem").map((x) => String(x).trim()).filter(Boolean).slice(0, 5);
+  const escolhidos = f.getAll("conexoes").map(String);
+  const tipoNumero = comModelo ? "oficial" : "qr";
+  const conexoes = escolhidos.length
+    ? (await db.query.waConexoes.findMany({ where: and(inArray(schema.waConexoes.id, escolhidos), eq(schema.waConexoes.tipo, tipoNumero)), columns: { id: true } })).map((c) => c.id)
+    : [];
+  const arq = f.get("anexo");
+  const novoArquivo = arq instanceof File && arq.size > 0 ? arq : null;
+  if (novoArquivo && novoArquivo.size > MAX_MIDIA) return { ok: false, message: "Anexo grande demais (máximo 16 MB)." };
+
+  let modelo: typeof D.$inferInsert.modelo = null;
+  if (comModelo) {
+    const [nome, idioma] = txt(f, "modelo").split("|");
+    if (!conexoes.length || !nome || !idioma) return { ok: false, message: "Escolha o número oficial e o modelo." };
+    try {
+      const m = await conferirModelo(conexoes, { nome, idioma });
+      if (m.midia && novoArquivo && !arquivoServe(m.midia, novoArquivo.type)) return { ok: false, message: "O arquivo não é do tipo que o modelo pede no cabeçalho." };
+      modelo = { nome, idioma, valores: Object.fromEntries(m.campos.map((c) => [c.chave, txt(f, `var_${c.chave}`).slice(0, 1024)])) };
+    } catch (e) { return { ok: false, message: e instanceof Error ? e.message : "Não consegui conferir o modelo." }; }
+  }
   const iMin = int(f, "intervaloMin", 10, 3600, 45), iMax = int(f, "intervaloMax", 10, 3600, 120);
   const jIni = int(f, "janelaInicio", 0, 23, 9), jFim = int(f, "janelaFim", 1, 24, 19);
   const dados: Partial<typeof D.$inferInsert> = {
-    nome: txt(f, "nome") || d.nome, mensagens, rodapeSair: f.get("rodapeSair") === "1", conferirNumero: f.get("conferirNumero") === "1",
-    conexoes: f.getAll("conexoes").map(String), intervaloMin: Math.min(iMin, iMax), intervaloMax: Math.max(iMin, iMax),
+    nome: txt(f, "nome") || d.nome, modelo,
+    // no modo modelo os campos de texto livre não aparecem: mantém o que estava salvo
+    ...(comModelo ? {} : { mensagens, rodapeSair: f.get("rodapeSair") === "1", conferirNumero: f.get("conferirNumero") === "1" }),
+    conexoes, intervaloMin: Math.min(iMin, iMax), intervaloMax: Math.max(iMin, iMax),
     loteTamanho: int(f, "loteTamanho", 1, 500, 15), lotePausa: int(f, "lotePausa", 0, 720, 20), limiteDia: int(f, "limiteDia", 1, 2000, 100),
     janelaInicio: Math.min(jIni, jFim - 1), janelaFim: Math.max(jFim, jIni + 1), sabado: f.get("sabado") === "1", domingo: f.get("domingo") === "1",
     inicioEm: txt(f, "inicioEm") ? new Date(`${txt(f, "inicioEm")}:00-03:00`) : null, updatedAt: new Date(),
   };
-  const arq = f.get("anexo");
-  if (arq instanceof File && arq.size > 0) {
-    if (arq.size > MAX_MIDIA) return { ok: false, message: "Anexo grande demais (máximo 16 MB)." };
-    const mime = arq.type || "application/octet-stream";
+  if (novoArquivo) {
+    const mime = novoArquivo.type || "application/octet-stream";
     let tipo = tipoDoMime(mime);
     if (tipo === "figurinha" || tipo === "audio") tipo = tipo === "audio" ? "documento" : "imagem";
-    const arquivo = await salvarMidia({ buffer: Buffer.from(await arq.arrayBuffer()), mime, nome: arq.name, tipo });
-    Object.assign(dados, { midia: arquivo, midiaTipo: tipo, midiaMime: mime, midiaNome: arq.name });
+    const arquivo = await salvarMidia({ buffer: Buffer.from(await novoArquivo.arrayBuffer()), mime, nome: novoArquivo.name, tipo });
+    Object.assign(dados, { midia: arquivo, midiaTipo: tipo, midiaMime: mime, midiaNome: novoArquivo.name });
   }
   if (f.get("tirarAnexo") === "1") Object.assign(dados, { midia: null, midiaTipo: null, midiaMime: null, midiaNome: null });
-  await db.update(D).set(dados).where(eq(D.id, id));
+  const salvo = await db.update(D).set(dados).where(and(eq(D.id, id), ne(D.status, "enviando"))).returning({ id: D.id });
+  if (!salvo.length) return { ok: false, message: "O disparo começou a enviar. Pause para editar." };
   await audit(u.id, "disparos.salvar", id);
   atualizar(id);
   return { ok: true, message: "Salvo." };
@@ -83,8 +112,16 @@ export async function daBase(_p: FormMsg, f: FormData): Promise<FormMsg> {
 export async function iniciar(_p: FormMsg, f: FormData): Promise<FormMsg> {
   const u = await requireModule("disparos", "edit");
   const d = await editavel(txt(f, "id"));
-  if (!d.mensagens.length) return { ok: false, message: "Escreva a mensagem e salve antes de iniciar." };
+  if (!d.modelo && !d.mensagens.length) return { ok: false, message: "Escreva a mensagem e salve antes de iniciar." };
   if (!d.conexoes.length) return { ok: false, message: "Escolha pelo menos um número e salve." };
+  if (d.modelo) {
+    try {
+      const m = await conferirModelo(d.conexoes, d.modelo);
+      const faltam = camposVazios(m, d.modelo.valores);
+      if (faltam.length) return { ok: false, message: `Preencha e salve: ${faltam.map((c) => c.rotulo).join(", ")}.` };
+      if (m.midia && !(d.midiaMime && arquivoServe(m.midia, d.midiaMime))) return { ok: false, message: "Anexe o arquivo que o modelo pede no cabeçalho e salve." };
+    } catch (e) { return { ok: false, message: e instanceof Error ? e.message : "Não consegui conferir o modelo." }; }
+  }
   const [{ n }] = await db.select({ n: count() }).from(DC).where(and(eq(DC.disparoId, d.id), eq(DC.status, "pendente")));
   if (!n) return { ok: false, message: "A lista não tem contatos pendentes." };
   await db.update(D).set({ status: "enviando", motivoPausa: null, updatedAt: new Date() }).where(eq(D.id, d.id));
