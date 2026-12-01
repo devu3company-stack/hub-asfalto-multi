@@ -20,7 +20,22 @@ Junta ERP Omie, Shopify, WhatsApp, CRM, fretes, entregas, e-mail marketing, auto
 - O Dockerfile instala ffmpeg (conversão de áudio). O `next.config.mjs` tem `serverActions.bodySizeLimit = 20mb` e
   `outputFileTracingIncludes: ./node_modules/*/require.mjs`. **Não remova esse include**, senão o exceljs quebra no standalone.
 
+## Começar no seu computador
+```bash
+bash scripts/continuar.sh                                   # Mac / Linux / Git Bash
+powershell -ExecutionPolicy Bypass -File scripts\continuar.ps1   # Windows
+```
+Baixa ou atualiza o código, instala, cria o `.env.local` (segredos gerados na hora, nunca vão para o GitHub),
+sobe um Postgres local no Docker (porta 54329, container `hub-db-local`), roda migrações e seed e abre o Claude Code.
+Login local: `admin@local.test` (senha no `.env.local`). Para ver: `npm run dev` → http://localhost:3000.
+
 ## Como publicar (deploy)
+Do seu computador (pede a senha do root ou usa sua chave SSH):
+```bash
+bash scripts/publicar.sh               # ou: powershell -File scripts\publicar.ps1
+bash scripts/publicar.sh --whatsapp    # também reconstrói o gateway do WhatsApp
+```
+
 Pelo terminal da VPS (hPanel → VPS → Gerenciar → Console web, ou SSH):
 ```bash
 # app + migrações (roda em segundo plano e grava o log)
