@@ -13,7 +13,7 @@ Junta ERP Omie, Shopify, WhatsApp, CRM, fretes, entregas, e-mail marketing, auto
 
 ## Stack
 - Next.js 14 (App Router, `output: standalone`), Server Actions com `useFormState`, Tailwind
-- Drizzle ORM + postgres-js; migrações em `drizzle/` (0000–0017), rodadas por `scripts/migrate.ts`
+- Drizzle ORM + postgres-js; migrações em `drizzle/` (0000–0018), rodadas por `scripts/migrate.ts`
 - Gateway do WhatsApp em `whatsapp-gateway/index.mjs` (Baileys 6.7.x), container separado
 - Docker Compose: `docker-compose.yml` + `docker-compose.caddy.yml` (Caddy faz o HTTPS). Projeto compose: `hub-asfalto`
 - `src/instrumentation.ts` liga dois workers: e-mail + automações (a cada 60 s) e disparos (a cada 5 s)
@@ -54,8 +54,8 @@ O `.env` fica **só na VPS**: nunca commitar segredos. As variáveis estão em `
 Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
 
 ## Perfis e módulos
-- Perfis (`src/lib/permissions.ts`): ADMIN, FINANCEIRO, COMERCIAL, ATENDIMENTO, LOGISTICA, MARKETING.
-- Módulos: painel, crm, pedidos, estoque, relatorios, financeiro, fretes, entregas, automacoes, disparos, email, manuais, whatsapp, integracoes, usuarios.
+- Perfis (`src/lib/permissions.ts`): ADMIN, FINANCEIRO, COMERCIAL, ATENDIMENTO, LOGISTICA, MARKETING, COMPRAS ("Compras e estoque", para o Cad).
+- Módulos: painel, crm, pedidos, estoque, compras, relatorios, financeiro, fretes, entregas, automacoes, disparos, email, manuais, whatsapp, integracoes, usuarios.
 - Para checar acesso: `requireModule(modulo, "view" | "edit")` e `can(role, modulo, nivel)`.
 - Integrações e tabelas de transportadora exigem `integracoes: edit`, ou seja, só o admin.
 
@@ -126,6 +126,18 @@ Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
 - **Cadastros de logística** (último commit): abas Transportadoras (`/fretes/transportadoras`), Entregadores (`/entregas/entregadores`) e Planilhas (`/fretes/planilhas`).
   - A aba Planilhas importa a tabela CSV de uma transportadora e o histórico .xlsx.
   - Componente das abas: `src/components/CadastrosTabs.tsx`.
+
+### Compras e recebimento (`src/lib/compras/*`, `src/app/(app)/compras`) — pedido do dono para o Cad (recebimento e estoque de asfalto)
+- O hub é a tela simples; **o Omie continua o oficial**. Decisões: hub grava no Omie; só o asfalto é fabricado (saco e insumos vêm de fora); o Cad faz os pedidos sem aprovação.
+- **Fornecedores**: vêm do Omie (`ListarClientes`, etiqueta "Fornecedor").
+- **Pedido de compra**: `IncluirPedCompra` (categoria, parcela, local e conta em Compras › Configurações, setting `compras.config`). "Fazer pedido com estes itens" a partir do estoque baixo.
+- **Recebimento**: pelo XML da NF-e (`nfe.ts`, sem dependência), pela chave lida no código de barras da DANFE (BarcodeDetector) ou sem nota (itens do pedido).
+  - Liga a nota ao pedido aberto do fornecedor e os itens aos produtos pelo código/EAN. Conferência item a item (chegou, avaria), fotos reduzidas no celular, localização.
+  - Divergência exige aceite para liberar; bloquear não deixa entrar. Liberar baixa o pedido (parcial/recebido) e conclui a nota no Omie (`ConsultarRecebimento` pela chave → `ConcluirRecebimento`).
+  - **A forma exata do `ConcluirRecebimento` não estava na documentação aberta**: usamos `{ ide: { nIdReceb } }`. O erro do Omie aparece na tela; ajustar no primeiro teste real.
+- **Produção do asfalto**: receita por produto (insumo por unidade); o apontamento calcula o consumo. No Omie (desligado por padrão): `IncluirAjusteEstoque` SAI dos insumos (motivo OPS) e depois ENT do asfalto (motivo INV) — combinar os motivos com a contabilidade.
+- **Estoque baixo**: aviso no WhatsApp 1x/dia por produto (worker, `avisarEstoqueBaixo`, telefones em Configurações).
+- Fotos e XML em `/app/data/compras`, servidos só para quem tem Compras (`/api/compras/arquivo/<nome>`). Teste com Omie falso: `OMIE_BASE`.
 
 ### Entregas (`src/lib/entregas.ts`, `src/app/(app)/entregas`, app `src/app/entregador`)
 - Entregadores externos cadastrados pela equipe. Eles entram com WhatsApp e senha de 6 números.

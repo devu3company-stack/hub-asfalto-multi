@@ -2,7 +2,7 @@ import { boolean, doublePrecision, index, integer, jsonb, pgEnum, pgTable, prima
 import { relations } from "drizzle-orm";
 import { createId } from "@paralleldrive/cuid2";
 
-export const roleEnum = pgEnum("role", ["ADMIN", "FINANCEIRO", "COMERCIAL", "ATENDIMENTO", "LOGISTICA", "MARKETING"]);
+export const roleEnum = pgEnum("role", ["ADMIN", "FINANCEIRO", "COMERCIAL", "ATENDIMENTO", "LOGISTICA", "MARKETING", "COMPRAS"]);
 
 const id = () => text("id").primaryKey().$defaultFn(() => createId());
 
@@ -650,3 +650,119 @@ export const waTransferenciasRelations = relations(waTransferencias, ({ one }) =
   de: one(users, { fields: [waTransferencias.deUserId], references: [users.id], relationName: "transf_de" }),
   para: one(users, { fields: [waTransferencias.paraUserId], references: [users.id], relationName: "transf_para" }),
 }));
+
+
+/* ============================ Compras e estoque ============================ */
+
+/** Fornecedores (vêm do Omie: clientes com a etiqueta "Fornecedor"; podem ser criados no hub). */
+export const fornecedores = pgTable("fornecedores", {
+  id: id(),
+  loja: text("loja").notNull().default("asfaltomulti"), // qual Omie (empresa)
+  omieId: text("omie_id"), // codigo_cliente_omie
+  nome: text("nome").notNull(),
+  documento: text("documento"), // CNPJ/CPF só dígitos
+  telefone: text("telefone"),
+  email: text("email"),
+  ativo: boolean("ativo").notNull().default(true),
+  atualizadoEm: timestamp("atualizado_em", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("fornecedores_loja_omie_uq").on(t.loja, t.omieId), index("fornecedores_doc_idx").on(t.documento)]);
+
+/** Pedido de compra. status: aberto | no_omie | parcial | recebido | cancelado */
+export const comprasPedidos = pgTable("compras_pedidos", {
+  id: id(),
+  loja: text("loja").notNull().default("asfaltomulti"),
+  fornecedorId: text("fornecedor_id").references(() => fornecedores.id, { onDelete: "set null" }),
+  status: text("status").notNull().default("aberto"),
+  previsao: timestamp("previsao", { withTimezone: true }),
+  observacao: text("observacao"),
+  total: doublePrecision("total").notNull().default(0),
+  omieId: text("omie_id"), // nCodPed
+  omieNumero: text("omie_numero"), // cNumero
+  omieErro: text("omie_erro"),
+  criadoPor: text("criado_por").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("compras_pedidos_status_idx").on(t.status, t.createdAt)]);
+
+export const comprasItens = pgTable("compras_itens", {
+  id: id(),
+  pedidoId: text("pedido_id").notNull().references(() => comprasPedidos.id, { onDelete: "cascade" }),
+  produtoId: text("produto_id").references(() => produtos.id, { onDelete: "set null" }),
+  descricao: text("descricao").notNull(),
+  unidade: text("unidade"),
+  quantidade: doublePrecision("quantidade").notNull(),
+  valorUnit: doublePrecision("valor_unit").notNull().default(0),
+  recebido: doublePrecision("recebido").notNull().default(0),
+}, (t) => [index("compras_itens_pedido_idx").on(t.pedidoId)]);
+
+/**
+ * Recebimento de mercadoria (conferência no pátio).
+ * status: conferindo | divergente | liberado | bloqueado
+ * omieStatus: pendente | concluido | erro | fora (não vai ao Omie, ex.: sem nota)
+ */
+export const recebimentos = pgTable("recebimentos", {
+  id: id(),
+  loja: text("loja").notNull().default("asfaltomulti"),
+  pedidoId: text("pedido_id").references(() => comprasPedidos.id, { onDelete: "set null" }),
+  fornecedorId: text("fornecedor_id").references(() => fornecedores.id, { onDelete: "set null" }),
+  fornecedorNome: text("fornecedor_nome"),
+  fornecedorDoc: text("fornecedor_doc"),
+  nfNumero: text("nf_numero"),
+  nfChave: text("nf_chave"),
+  nfEmissao: timestamp("nf_emissao", { withTimezone: true }),
+  nfValor: doublePrecision("nf_valor").notNull().default(0),
+  xml: text("xml"), // arquivo salvo
+  status: text("status").notNull().default("conferindo"),
+  fotos: jsonb("fotos").$type<string[]>().notNull().default([]),
+  lat: doublePrecision("lat"),
+  lng: doublePrecision("lng"),
+  observacao: text("observacao"),
+  conferidoPor: text("conferido_por").references(() => users.id, { onDelete: "set null" }),
+  conferidoEm: timestamp("conferido_em", { withTimezone: true }),
+  liberadoPor: text("liberado_por").references(() => users.id, { onDelete: "set null" }),
+  liberadoEm: timestamp("liberado_em", { withTimezone: true }),
+  omieIdReceb: text("omie_id_receb"),
+  omieStatus: text("omie_status").notNull().default("pendente"),
+  omieErro: text("omie_erro"),
+  criadoPor: text("criado_por").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("recebimentos_chave_uq").on(t.nfChave), index("recebimentos_status_idx").on(t.status, t.createdAt)]);
+
+export const recebimentoItens = pgTable("recebimento_itens", {
+  id: id(),
+  recebimentoId: text("recebimento_id").notNull().references(() => recebimentos.id, { onDelete: "cascade" }),
+  seq: integer("seq").notNull(),
+  codigo: text("codigo"),
+  descricao: text("descricao").notNull(),
+  unidade: text("unidade"),
+  qtdNota: doublePrecision("qtd_nota").notNull().default(0),
+  qtdRecebida: doublePrecision("qtd_recebida"), // null = ainda não conferido
+  qtdAvaria: doublePrecision("qtd_avaria").notNull().default(0),
+  valorUnit: doublePrecision("valor_unit").notNull().default(0),
+  observacao: text("observacao"),
+  produtoId: text("produto_id").references(() => produtos.id, { onDelete: "set null" }),
+}, (t) => [index("recebimento_itens_rec_idx").on(t.recebimentoId)]);
+
+/** Receita do asfalto: quanto de cada insumo vai em 1 unidade do produto fabricado. */
+export const receitas = pgTable("receitas", {
+  id: id(),
+  produtoId: text("produto_id").notNull().references(() => produtos.id, { onDelete: "cascade" }).unique(),
+  itens: jsonb("itens").$type<{ produtoId: string; quantidade: number }[]>().notNull().default([]),
+  atualizadoEm: timestamp("atualizado_em", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Apontamento de produção (asfalto fabricado). omieStatus: pendente | enviado | erro | fora */
+export const producoes = pgTable("producoes", {
+  id: id(),
+  loja: text("loja").notNull().default("asfaltomulti"),
+  produtoId: text("produto_id").notNull().references(() => produtos.id, { onDelete: "restrict" }),
+  quantidade: doublePrecision("quantidade").notNull(),
+  data: timestamp("data", { withTimezone: true }).notNull().defaultNow(),
+  lote: text("lote"),
+  observacao: text("observacao"),
+  insumos: jsonb("insumos").$type<{ produtoId: string; descricao: string; quantidade: number }[]>().notNull().default([]),
+  omieStatus: text("omie_status").notNull().default("pendente"),
+  omieErro: text("omie_erro"),
+  criadoPor: text("criado_por").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("producoes_data_idx").on(t.data)]);

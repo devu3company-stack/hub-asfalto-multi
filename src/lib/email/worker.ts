@@ -5,6 +5,17 @@ import { rotinasPedidos } from "../pedidos";
 import { rodarAutomacoes as rodarRegras } from "../automacoes/motor";
 
 /** Roda dentro do servidor do hub: a cada minuto agenda automações/campanhas e envia a fila. */
+/** Uma vez por hora: avisa no WhatsApp quem cuida do estoque (Compras › Configurações) sobre produtos no mínimo. */
+let ultimoAlerta = 0;
+async function alertaEstoque() {
+  if (Date.now() - ultimoAlerta < 3600_000) return;
+  ultimoAlerta = Date.now();
+  const { avisarEstoqueBaixo } = await import("../compras");
+  const { sendMessage } = await import("../whatsapp/service");
+  const { numeroParaEnviar } = await import("../whatsapp/conexoes");
+  await avisarEstoqueBaixo(async (tel, texto) => sendMessage(tel, texto, "auto", { conexao: await numeroParaEnviar({ telefone: tel }) }));
+}
+
 export function iniciarWorkerEmail() {
   const g = globalThis as unknown as { __emailWorker?: NodeJS.Timeout };
   if (g.__emailWorker) return;
@@ -14,7 +25,7 @@ export function iniciarWorkerEmail() {
     ocupado = true;
     try {
       // Cada rotina por si: um erro numa não pode impedir as outras (ex.: as automações de checkout abandonado).
-      for (const [nome, rotina] of [["e-mail", rodarAutomacoes], ["fila de e-mail", processarFila], ["pedidos", rotinasPedidos], ["automações", rodarRegras]] as const) {
+      for (const [nome, rotina] of [["e-mail", rodarAutomacoes], ["fila de e-mail", processarFila], ["pedidos", rotinasPedidos], ["automações", rodarRegras], ["estoque baixo", alertaEstoque]] as const) {
         await rotina().catch((e: unknown) => console.error(`worker (${nome}):`, e instanceof Error ? e.message : e));
       }
     } finally {

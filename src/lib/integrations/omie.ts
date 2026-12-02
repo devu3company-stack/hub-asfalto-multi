@@ -1,7 +1,7 @@
 import "server-only";
 import type { Config } from "./store";
 
-const BASE = "https://app.omie.com.br/api/v1/";
+const BASE = process.env.OMIE_BASE ?? "https://app.omie.com.br/api/v1/"; // OMIE_BASE só para testes com um Omie falso
 
 export async function call<T>(cfg: Config, path: string, method: string, param: Record<string, unknown>): Promise<T> {
   const res = await fetch(BASE + path, {
