@@ -4,7 +4,7 @@
 # para colar em GitHub › repositório › Settings › Deploy keys › Add deploy key (sem marcar "Allow write access").
 set -euo pipefail
 CHAVE=/root/.ssh/hub_deploy
-PASTA=/root/hub-asfalto-multi
+PASTA=/opt/hub-asfalto-multi
 mkdir -p /root/.ssh && chmod 700 /root/.ssh
 [ -f "$CHAVE" ] || ssh-keygen -t ed25519 -N "" -C "hub-asfalto-vps" -f "$CHAVE" >/dev/null
 grep -q "Host github-hub" /root/.ssh/config 2>/dev/null || cat >> /root/.ssh/config <<CFG

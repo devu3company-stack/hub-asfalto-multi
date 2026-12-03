@@ -47,7 +47,7 @@ setsid nohup /root/atualizar-hub.sh > /root/hub-update.out 2>&1 < /dev/null &
 tail -f /root/hub-update.out        # termina com FIM-0 quando deu certo
 
 # só quando mexer no gateway do WhatsApp:
-cd /root/hub-asfalto-multi && docker compose -p hub-asfalto -f docker-compose.yml -f docker-compose.caddy.yml up -d --build whatsapp
+cd /opt/hub-asfalto-multi && docker compose -p hub-asfalto -f docker-compose.yml -f docker-compose.caddy.yml up -d --build whatsapp
 ```
 O `.env` fica **só na VPS**: nunca commitar segredos. As variáveis estão em `.env.example`.
 
