@@ -74,3 +74,28 @@ export async function listarFornecedores(cfg: Config) {
   }
   return out;
 }
+
+export type Opcao = { codigo: string; descricao: string };
+
+/** Acha a primeira lista de objetos na resposta do Omie (cada método usa um nome diferente). */
+function primeiraLista(r: unknown): Record<string, unknown>[] {
+  if (Array.isArray(r)) return r as Record<string, unknown>[];
+  if (r && typeof r === "object") for (const v of Object.values(r)) if (Array.isArray(v) && v.length && typeof v[0] === "object") return v as Record<string, unknown>[];
+  return [];
+}
+const campo = (o: Record<string, unknown>, nomes: string[]) => { for (const n of nomes) if (o[n] !== undefined && o[n] !== null && o[n] !== "") return String(o[n]); return ""; };
+
+/** Opções para a tela de Configurações: categorias de despesa, condições de pagamento e locais de estoque. */
+export async function opcoesOmie(cfg: Config) {
+  const tenta = async (fn: () => Promise<Opcao[]>) => { try { return await fn(); } catch { return null; } };
+  const [categorias, parcelas, locais] = await Promise.all([
+    tenta(async () => primeiraLista(await call(cfg, "geral/categorias/", "ListarCategorias", { pagina: 1, registros_por_pagina: 500 }))
+      .filter((c) => c.conta_inativa !== "S" && c.totalizadora !== "S" && (c.conta_despesa === "S" || String(c.codigo ?? "").startsWith("2")))
+      .map((c) => ({ codigo: campo(c, ["codigo"]), descricao: campo(c, ["descricao", "descricao_padrao"]) })).filter((c) => c.codigo)),
+    tenta(async () => primeiraLista(await call(cfg, "geral/parcelas/", "ListarParcelas", { pagina: 1, registros_por_pagina: 500 }))
+      .map((p) => ({ codigo: campo(p, ["nCodigo", "cCodigo", "codigo", "cCodParc"]), descricao: campo(p, ["cDescricao", "descricao", "cDescParc"]) })).filter((p) => p.codigo)),
+    tenta(async () => primeiraLista(await call(cfg, "estoque/local/", "ListarLocaisEstoque", { nPagina: 1, nRegPorPagina: 100 }))
+      .map((l) => ({ codigo: campo(l, ["codigo_local_estoque", "nCodLocal", "codigo"]), descricao: campo(l, ["descricao", "cDescricao", "nome"]) })).filter((l) => l.codigo)),
+  ]);
+  return { categorias, parcelas, locais };
+}

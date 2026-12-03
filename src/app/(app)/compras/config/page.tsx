@@ -1,5 +1,7 @@
 import { requireModule } from "@/lib/auth";
 import { configCompras } from "@/lib/compras";
+import { opcoesOmie, type Opcao } from "@/lib/compras/omie";
+import { omieDaLoja } from "@/lib/lojas-server";
 import { PageHeader } from "@/components/ui";
 import ComprasTabs from "@/components/ComprasTabs";
 import ActionForm from "@/components/ActionForm";
@@ -10,19 +12,32 @@ export const dynamic = "force-dynamic";
 export default async function ConfigCompras() {
   await requireModule("integracoes", "edit");
   const c = await configCompras();
+  const { cfg } = await omieDaLoja("asfaltomulti");
+  const op = cfg ? await opcoesOmie(cfg) : { categorias: null, parcelas: null, locais: null };
+  // Lista do Omie quando ela veio; senão, campo para digitar o código.
+  const Escolha = ({ id, nome, valor, lista, vazio, placeholder }: { id: string; nome: string; valor: string; lista: Opcao[] | null; vazio?: string; placeholder?: string }) =>
+    lista?.length ? (
+      <select id={id} name={nome} defaultValue={valor} className="input">
+        {vazio !== undefined && <option value="">{vazio}</option>}
+        {!lista.some((o) => o.codigo === valor) && valor && <option value={valor}>{valor} (atual)</option>}
+        {lista.map((o) => <option key={o.codigo} value={o.codigo}>{o.codigo} · {o.descricao}</option>)}
+      </select>
+    ) : <input id={id} name={nome} defaultValue={valor} className="input" placeholder={placeholder} />;
   return (
     <>
       <PageHeader title="Configurações de compras" subtitle="Como o hub grava no Omie e quem recebe o aviso de estoque baixo." />
       <ComprasTabs atual="config" admin />
+      {!cfg ? <p className="card text-sm bg-[#FFF8E6]">O Omie da Asfalto Multi não está conectado em Integrações: as listas abaixo não carregam.</p>
+        : (!op.categorias || !op.parcelas) && <p className="card text-sm bg-[#FFF8E6]">Não consegui buscar todas as listas no Omie agora; onde faltar, digite o código.</p>}
       <section className="card">
         <ActionForm action={salvarConfig} label="Salvar configurações">
           <h2 className="font-display font-bold text-lg">Pedido de compra no Omie</h2>
           <div className="grid sm:grid-cols-2 gap-3">
-            <div><label htmlFor="categoria" className="label">Categoria de compra</label><input id="categoria" name="categoria" defaultValue={c.categoria} className="input" placeholder="2.01.01" />
+            <div><label htmlFor="categoria" className="label">Categoria de compra</label><Escolha id="categoria" nome="categoria" valor={c.categoria} lista={op.categorias} placeholder="2.01.01" />
               <p className="text-xs text-graphite-muted mt-1">Código da categoria no Omie (Finanças › Categorias), a mesma usada nas compras de mercadoria.</p></div>
-            <div><label htmlFor="parcela" className="label">Condição de pagamento (código)</label><input id="parcela" name="parcela" defaultValue={c.parcela} className="input" placeholder="000" />
+            <div><label htmlFor="parcela" className="label">Condição de pagamento (código)</label><Escolha id="parcela" nome="parcela" valor={c.parcela} lista={op.parcelas} placeholder="000" />
               <p className="text-xs text-graphite-muted mt-1">Código das parcelas no Omie (ex.: 000 = à vista). Ajuste no pedido dentro do Omie se mudar.</p></div>
-            <div><label htmlFor="localEstoque" className="label">Local de estoque <span className="font-normal text-graphite-muted">(opcional)</span></label><input id="localEstoque" name="localEstoque" defaultValue={c.localEstoque} inputMode="numeric" className="input" /></div>
+            <div><label htmlFor="localEstoque" className="label">Local de estoque <span className="font-normal text-graphite-muted">(opcional)</span></label><Escolha id="localEstoque" nome="localEstoque" valor={c.localEstoque} lista={op.locais} vazio="Padrão do Omie" /></div>
             <div><label htmlFor="contaCorrente" className="label">Conta corrente <span className="font-normal text-graphite-muted">(opcional)</span></label><input id="contaCorrente" name="contaCorrente" defaultValue={c.contaCorrente} inputMode="numeric" className="input" /></div>
           </div>
           <h2 className="font-display font-bold text-lg mt-2">Recebimento</h2>
