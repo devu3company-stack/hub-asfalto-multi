@@ -131,7 +131,7 @@ Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
 - O hub é a tela simples; **o Omie continua o oficial**. Decisões: hub grava no Omie; só o asfalto é fabricado (saco e insumos vêm de fora); o Cad faz os pedidos sem aprovação.
 - **Fornecedores**: vêm do Omie (`ListarClientes`, etiqueta "Fornecedor").
 - **Pedido de compra**: `IncluirPedCompra` (categoria, parcela, local e conta em Compras › Configurações, setting `compras.config`). "Fazer pedido com estes itens" a partir do estoque baixo.
-- **Recebimento**: pelo XML da NF-e (`nfe.ts`, sem dependência), pela chave lida no código de barras da DANFE (BarcodeDetector) ou sem nota (itens do pedido).
+- **Recebimento**: pelo XML da NF-e (`nfe.ts`, sem dependência), pela chave lida no código de barras da DANFE (BarcodeDetector no Android; ZXing no iPhone e demais; aceita só chave com dígito certo) ou sem nota (itens do pedido).
   - Liga a nota ao pedido aberto do fornecedor e os itens aos produtos pelo código/EAN. Conferência item a item (chegou, avaria), fotos reduzidas no celular, localização.
   - Divergência exige aceite para liberar; bloquear não deixa entrar. Liberar baixa o pedido (parcial/recebido) e conclui a nota no Omie (`ConsultarRecebimento` pela chave → `ConcluirRecebimento`).
   - **A forma exata do `ConcluirRecebimento` não estava na documentação aberta**: usamos `{ ide: { nIdReceb } }`. O erro do Omie aparece na tela; ajustar no primeiro teste real.
