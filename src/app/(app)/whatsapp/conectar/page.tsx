@@ -8,7 +8,9 @@ import { garantirConexaoDoUsuario } from "@/lib/whatsapp/conexoes";
 import { PageHeader } from "@/components/ui";
 import QrPanel from "../QrPanel";
 import OficialForm from "../config/OficialForm";
-import { alternarIA, conectar, desconectar, vincularOficial } from "../actions";
+import { alternarIA, conectar, desconectar, sincronizarCoexistencia, vincularOficial } from "../actions";
+import { dadosCadastroIncorporado, estadoCoex } from "@/lib/whatsapp/coexistencia";
+import Coexistencia from "./Coexistencia";
 
 export const dynamic = "force-dynamic";
 const K = schema.waConexoes;
@@ -28,6 +30,8 @@ export default async function MeuWhatsApp({ searchParams }: { searchParams: { u?
     db.query.waConexoes.findMany({ where: and(eq(K.userId, alvo.id), eq(K.tipo, "oficial")) }),
     admin ? db.query.waConexoes.findMany({ where: and(eq(K.tipo, "oficial"), or(isNull(K.userId), eq(K.userId, alvo.id))) }) : Promise.resolve([]),
   ]);
+  const coex = Object.fromEntries(await Promise.all(oficiais.map(async (o) => [o.id, await estadoCoex(o.id)] as const)));
+  const ci = admin && tipo === "oficial" ? await dadosCadastroIncorporado() : null;
   const usuarios = equipe.map((x) => ({ id: x.id, name: x.name }));
   const q = (t: string) => `/whatsapp/conectar?${admin && !proprio ? `u=${alvo.id}&` : ""}tipo=${t}`;
 
@@ -87,6 +91,7 @@ export default async function MeuWhatsApp({ searchParams }: { searchParams: { u?
               <strong>{o.nome}</strong><span className="text-graphite">{o.numero ?? `ID ${o.phoneNumberId}`}</span>
               <form action={alternarIA}><input type="hidden" name="conexao" value={o.id} /><button className="btn-outline h-9 px-3 text-sm">IA e automações: {o.iaLigada ? "ligadas" : "desligadas"}</button></form>
               {admin && <form action={vincularOficial} className="ml-auto"><input type="hidden" name="conexao" value={o.id} /><input type="hidden" name="userId" value="" /><button className="text-sm text-[#A0261C] font-semibold">Tirar desta pessoa</button></form>}
+              {coex[o.id] && <EstadoCoex id={o.id} e={coex[o.id]!} admin={admin} />}
             </div>
           ))}
           {admin && (
@@ -99,6 +104,11 @@ export default async function MeuWhatsApp({ searchParams }: { searchParams: { u?
                   <button className="btn-primary h-11">Vincular a {alvo.name.split(" ")[0]}</button>
                 </form>
               )}
+              {ci && (
+                <div className="border-t border-surface-line pt-3">
+                  <Coexistencia appId={ci.appId} configId={ci.configId} versao={ci.versao} falta={ci.falta} userId={alvo.id} nomeDono={alvo.name.split(" ")[0]} />
+                </div>
+              )}
               <div className="border-t border-surface-line pt-3">
                 <p className="font-semibold mb-2">Cadastrar novo número oficial para {alvo.name.split(" ")[0]}</p>
                 <OficialForm usuarios={usuarios} donoPadrao={alvo.id} />
@@ -108,5 +118,34 @@ export default async function MeuWhatsApp({ searchParams }: { searchParams: { u?
         </section>
       )}
     </>
+  );
+}
+
+type Estado = NonNullable<Awaited<ReturnType<typeof estadoCoex>>>;
+
+/** Situação da coexistência: contatos, histórico e desconexão pelo celular. */
+function EstadoCoex({ id, e, admin }: { id: string; e: Estado; admin: boolean }) {
+  const dentroDe24h = Date.now() - new Date(e.em).getTime() < 24 * 3600_000;
+  const linha = (rotulo: string, tipo: "contatos" | "historico", x?: { pedido?: string; erro?: string; progresso?: number; recusado?: boolean }) => {
+    const texto = x?.recusado ? "a empresa não autorizou no celular"
+      : x?.pedido ? (tipo === "historico" && typeof x.progresso === "number" ? `recebendo (${x.progresso}%)` : "pedido à Meta")
+      : x?.erro ? `não deu certo: ${x.erro}` : "ainda não pedido";
+    return (
+      <span className="inline-flex items-center gap-2">
+        <span>{rotulo}: {texto}</span>
+        {admin && !x?.pedido && dentroDe24h && (
+          <form action={sincronizarCoexistencia}><input type="hidden" name="conexao" value={id} /><input type="hidden" name="tipo" value={tipo} />
+            <button className="text-brand-text font-semibold underline min-h-[44px]">Pedir de novo</button></form>
+        )}
+      </span>
+    );
+  };
+  return (
+    <div className="w-full flex flex-wrap gap-x-5 gap-y-1 text-xs text-graphite border-t border-surface-line pt-2">
+      <span className="font-semibold">Coexistência com o celular</span>
+      {e.desconectado
+        ? <span className="text-[#A0261C]">Desconectado pelo celular em {new Date(e.desconectado).toLocaleDateString("pt-BR")}. Conecte de novo para voltar a receber.</span>
+        : <>{linha("Contatos", "contatos", e.contatos)}{linha("Histórico", "historico", e.historico)}</>}
+    </div>
   );
 }

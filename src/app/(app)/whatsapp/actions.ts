@@ -260,3 +260,31 @@ export async function salvarRepasse(form: FormData) {
   await audit(u.id, "whatsapp.oficial.repassar", urls.join(" "));
   revalidatePath("/whatsapp/config");
 }
+
+// ───────── WhatsApp coexistente (app WhatsApp Business + API oficial no mesmo número) ─────────
+
+/** Chamado pelo navegador assim que a janela da Meta termina (o código vale 30 segundos). */
+export async function concluirCoexistenciaAcao(p: { code: string; wabaId: string; phoneNumberId?: string; userId?: string | null; nome?: string }): Promise<SendState> {
+  const u = await requireModule("integracoes", "edit");
+  const { concluirCoexistencia } = await import("@/lib/whatsapp/coexistencia");
+  try {
+    const r = await concluirCoexistencia({ code: p.code, wabaId: p.wabaId, phoneNumberId: p.phoneNumberId, userId: p.userId || null, nome: p.nome });
+    await audit(u.id, "whatsapp.coexistencia.conectar", `${r.nome} (${r.numero ?? r.conexaoId})`);
+    revalidatePath("/whatsapp/conectar");
+    revalidatePath("/whatsapp/config");
+    return { ok: true, message: `"${r.nome}" conectado. O celular continua funcionando; as conversas e o histórico vão aparecendo no hub.` };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "Não foi possível concluir a conexão." };
+  }
+}
+
+/** Tenta de novo o pedido de contatos ou histórico (só nas 24 h depois de conectar). */
+export async function sincronizarCoexistencia(form: FormData) {
+  const u = await requireModule("integracoes", "edit");
+  const { sincronizar } = await import("@/lib/whatsapp/coexistencia");
+  const id = String(form.get("conexao") ?? "");
+  const tipo = form.get("tipo") === "contatos" ? "contatos" : "historico";
+  await sincronizar(id, tipo).catch(() => null); // o erro fica gravado e aparece na tela
+  await audit(u.id, "whatsapp.coexistencia.sincronizar", `${id} ${tipo}`);
+  revalidatePath("/whatsapp/conectar");
+}

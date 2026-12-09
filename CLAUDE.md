@@ -97,6 +97,11 @@ Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
   - Precisam do `wabaId` (Integrações, ou por número em `wa_conexoes.waba_id`). O hub lista só os aprovados; a criação é no Gerenciador do WhatsApp.
   - Envio na conversa e em "Nova" (`EnviarModelo.tsx`) e nos disparos (`disparos.modelo`). Marketing não sai para quem respondeu SAIR.
   - Não envia autenticação, localização, carrossel, oferta por tempo limitado, catálogo, formulário nem copiar código.
+- **WhatsApp coexistente** (`coexistencia.ts`, botão em WhatsApp › Conectar › API oficial, só admin): o número continua no app WhatsApp Business do celular e entra no hub pela API oficial.
+  - Cadastro incorporado da Meta (Embedded Signup v4, `featureType: whatsapp_business_app_onboarding`). Precisa em Integrações: ID do app, chave secreta e ID da configuração (Login do Facebook para empresas › variação Cadastro incorporado).
+  - Exige que o app da Meta seja **Provedor de Tecnologia (Tech Provider)** e que o webhook do app assine `smb_message_echoes`, `history`, `smb_app_state_sync` e `account_update`.
+  - Fluxo: código (vale 30 s) → token → `subscribed_apps` → acha o número em `phone_numbers` → grava `of_<id>` com token próprio → pede contatos e histórico (`smb_app_data`, uma vez cada, em até 24 h). **Não** registra o número de novo.
+  - Webhook: eco do celular entra como "humano" e pausa a IA; histórico (até 180 dias) entra com a data original, sem IA nem automações; contatos renomeiam a conversa; `PARTNER_REMOVED` marca desconectado. Estado em `whatsapp.coex.<conexaoId>`.
 - Mídia das conversas: só imagem, áudio, vídeo e PDF abrem no navegador (`midia-exibir.ts`); o resto é baixado. Não afrouxar: o tipo vem de quem enviou.
 - Recursos:
   - Fotos, arquivos, vídeo e áudio gravado (ffmpeg em `midia.ts`).
