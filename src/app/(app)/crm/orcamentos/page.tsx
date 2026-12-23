@@ -51,7 +51,7 @@ export default async function Orcamentos({ searchParams }: { searchParams: { s?:
               <div className="flex flex-wrap items-center gap-3">
                 <span className="font-display font-bold">Nº {numeroFormatado(o.numero)}</span>
                 <Badge tone={TOM[o.status] ?? "gray"}>{STATUS_ORCAMENTO[o.status] ?? o.status}</Badge>
-                <span className="text-sm text-graphite">{o.dados.nome || o.chat || "Cliente"}{o.chat ? ` · ${o.chat}` : ""}</span>
+                <span className="text-sm text-graphite">{o.dados.nome || o.chat || o.dados.email || "Cliente"}{o.chat ? ` · ${o.chat}` : ""}{o.canal === "email" ? ` · por e-mail (${o.dados.email})` : ""}</span>
                 <span className="ml-auto font-bold">{o.total ? brl(o.total) : ""}</span>
               </div>
               {o.itens.length > 0 && (
@@ -69,6 +69,7 @@ export default async function Orcamentos({ searchParams }: { searchParams: { s?:
               <div className="flex flex-wrap items-center gap-2">
                 {o.pdf && <a href={`/api/orcamentos/${o.id}/pdf`} target="_blank" rel="noopener" className="btn-outline h-11">Ver PDF</a>}
                 {o.chat && <Link href={`/whatsapp?chat=${encodeURIComponent(o.chat)}`} className="btn-outline h-11">Abrir conversa</Link>}
+                {o.canal === "email" && o.dados.email && <a href={`mailto:${o.dados.email}`} className="btn-outline h-11 inline-flex items-center">Escrever e-mail</a>}
                 {editor && o.status === "aprovacao" && o.pdf && (
                   <ActionForm action={enviar} label="Enviar ao cliente" busy="Enviando..." className="flex items-center gap-2">
                     <input type="hidden" name="id" value={o.id} />

@@ -31,7 +31,7 @@ export async function salvarConfigOrcamento(c: ConfigOrcamento) { await setSetti
 const pasta = () => path.join(path.dirname(process.env.MANUAIS_DIR ?? "/app/data/manuais"), "orcamentos");
 export async function lerPdf(arquivo: string) { return readFile(path.join(pasta(), path.basename(arquivo))); }
 
-const INTENCAO = /or[çc]amento|cota[çc][ãa]o|\bcotar\b|pre[çc]o|quanto (custa|sai|fica|[ée]|que [ée])\b|qual (o|é o|e o) valor|valor (do|da|de|dos|das)\b|tabela de pre|\bpre[çc]os\b/i;
+export const INTENCAO = /or[çc]amento|cota[çc][ãa]o|\bcotar\b|pre[çc]o|quanto (custa|sai|fica|[ée]|que [ée])\b|qual (o|é o|e o) valor|valor (do|da|de|dos|das)\b|tabela de pre|\bpre[çc]os\b/i;
 const soDig = (s?: string | null) => String(s ?? "").replace(/\D/g, "");
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 
@@ -89,7 +89,7 @@ async function extrair(cfg: ConfigOrcamento, dados: DadosOrcamento, lista: Await
   if (iaCfg) {
     const produtosTxt = lista.map(({ c, p }, i) => `${i + 1}) id=${p.id} | ${p.descricao} | unidade ${p.unidade ?? "un"}${c.rendimentoM2 ? ` | rende ${c.rendimentoM2} m² por unidade` : ""}`).join("\n");
     const system =
-      "Você lê uma conversa de WhatsApp de um cliente pedindo orçamento e extrai os dados que ELE informou. Não invente nada: o que o cliente não disse fica null.\n" +
+      "Você lê uma conversa (WhatsApp ou e-mail) de um cliente pedindo orçamento e extrai os dados que ELE informou. Não invente nada: o que o cliente não disse fica null.\n" +
       `Produtos que podem ser orçados (use o id exato; se o cliente responder com o número da lista, use o produto desse número):\n${produtosTxt}\n` +
       `Dados já anotados: ${JSON.stringify(dados)}. A última pergunta feita foi sobre: ${dados.ultimaPergunta ?? "nada ainda"}.\n` +
       "Campos: produto_id (string|null), quantidade (número de unidades|null), area_m2 (número|null, quando o cliente der a área em vez da quantidade), " +
@@ -242,6 +242,70 @@ export async function continuarOrcamento(id: string, extra: { vendedorId?: strin
   }
 }
 
+const TEL_RE = /(?:\+?55\s?)?\(?\d{2}\)?\s?9?\d{4}[-\s]?\d{4}/;
+
+/**
+ * Pedido que chegou por e-mail (ver ./email.ts). No e-mail o agente pergunta tudo o que falta de uma vez,
+ * no máximo duas vezes; depois disso, ou se a caixa não responde sozinha, passa para um vendedor.
+ */
+export async function continuarOrcamentoEmail(id: string, perguntar: boolean) {
+  const o = await db.query.orcamentos.findFirst({ where: eq(O.id, id) });
+  if (!o || o.status !== "coletando" || o.canal !== "email") return;
+  const emails = o.dados.emails ?? [];
+  if (!emails.length || !emails[emails.length - 1].deCliente) return;
+  const cfg = await configOrcamento();
+  const lista = await produtosDoAgente(cfg);
+  const { responderCliente } = await import("./email");
+  const responder = (t: string) => responderCliente(id, t).catch((e) => { console.error("orçamento/e-mail:", e); return false; });
+  const paraVendedor = async (motivo: string, dados: DadosOrcamento) => {
+    await db.update(O).set({ status: "aprovacao", dados, pendencias: [motivo], updatedAt: new Date() }).where(eq(O.id, id));
+    const nid = await negociacaoDoOrcamento({ ...o, dados }, 0, null).catch(() => null);
+    if (nid) {
+      await db.update(O).set({ negociacaoId: nid }).where(eq(O.id, id));
+      await registrar(nid, null, "nota", `Pedido de orçamento por e-mail (${o.dados.email}): ${motivo}.`);
+    }
+  };
+  if (!cfg.ligado || !lista.length) return paraVendedor("Agente de orçamento desligado ou sem produtos configurados", o.dados);
+
+  const msgs = emails.map((e) => ({ fromMe: !e.deCliente, text: `${e.assunto ? `[${e.assunto}] ` : ""}${e.texto}` }));
+  const { novo, querHumano, desistiu } = await extrair(cfg, o.dados, lista, msgs);
+  const dados: DadosOrcamento = { ...o.dados };
+  for (const [k, v] of Object.entries(novo)) if (v !== undefined && v !== null) (dados as Record<string, unknown>)[k] = v;
+  if (!dados.telefone) {
+    const t = emails.filter((e) => e.deCliente).map((e) => e.texto).join("\n").match(TEL_RE)?.[0];
+    if (t) dados.telefone = soDig(t).replace(/^55(?=\d{10,11}$)/, "");
+  }
+  if (desistiu) { await db.update(O).set({ status: "descartado", dados, updatedAt: new Date() }).where(eq(O.id, id)); return; }
+  if (querHumano) return paraVendedor("O cliente pediu atendimento de uma pessoa ou condição especial", dados);
+
+  const item = lista.find((x) => x.p.id === dados.produtoId);
+  const rend = item?.c.rendimentoM2 ?? 0;
+  // Tudo o que falta, na ordem do WhatsApp (sem perguntar o e-mail: já temos).
+  const faltando: string[] = [];
+  // Sem endereço de retirada não se pergunta entrega/retirada: é entrega (como no WhatsApp), e aí entra o CEP.
+  const teste: DadosOrcamento = { ...dados, semEmail: true, entrega: dados.entrega ?? (cfg.retirada ? null : "entrega") };
+  for (let q = proximaPergunta(cfg, teste, rend); q && faltando.length < 6; q = proximaPergunta(cfg, teste, rend)) {
+    faltando.push(q);
+    if (q === "produto") teste.produtoId = "?"; else if (q === "quantidade") teste.quantidade = 1; else if (q === "entrega") teste.entrega = "retirada"; else if (q === "cep") teste.cep = "0"; else if (q === "nome") teste.nome = "?";
+  }
+  if (faltando.length) {
+    if (!perguntar) return paraVendedor(`Faltam dados: ${faltando.join(", ")}`, dados);
+    if ((dados.perguntas ?? 0) >= 2) return paraVendedor(`O cliente não completou os dados (${faltando.join(", ")})`, dados);
+    const unidade = (item?.p.unidade || "unidades").toLowerCase().replace(/^un$/, "unidades").replace(/^sc$/, "sacos");
+    const perguntas = faltando.map((q, i) => `${i + 1}. ${textoPergunta(q, lista, rend, unidade).replace("É só responder com o número.", "Pode responder com o número.")}`);
+    dados.perguntas = (dados.perguntas ?? 0) + 1;
+    dados.ultimaPergunta = faltando[0];
+    await db.update(O).set({ dados, updatedAt: new Date() }).where(eq(O.id, id));
+    const ok = await responder(`Olá${dados.nome ? `, ${dados.nome.split(" ")[0]}` : ""}! Obrigado pelo contato. Para montar seu orçamento, preciso só destas informações:\n\n${perguntas.join("\n\n")}\n\nÉ só responder este e-mail.`);
+    if (!ok) return paraVendedor(`Faltam dados (${faltando.join(", ")}) e a resposta automática falhou`, dados);
+    return;
+  }
+  if (!dados.entrega) dados.entrega = "entrega";
+  dados.ultimaPergunta = null;
+  await db.update(O).set({ dados, updatedAt: new Date() }).where(eq(O.id, id));
+  await montarOrcamento(id);
+}
+
 /* ───────────────────────── Cálculo, PDF e envio ───────────────────────── */
 
 /** Calcula preço, desconto, estoque e frete, gera o PDF e decide se envia ou vai para aprovação. */
@@ -281,7 +345,7 @@ export async function montarOrcamento(id: string, extra: { vendedorId?: string |
   if (cfg.modo === "aprovar") pend.push("Modo de aprovação: o vendedor confere antes de enviar");
 
   const marca = await marcaDa(lojaValida(o.loja));
-  const pdf = await gerarPdf({ numero: o.numero, data: new Date(), empresa: { nome: marca.nome, site: marca.site }, dados: d, telefone: o.chat, itens, subtotal: bruto, desconto, frete, freteInfo, total, cfg });
+  const pdf = await gerarPdf({ numero: o.numero, data: new Date(), empresa: { nome: marca.nome, site: marca.site }, dados: d, telefone: o.chat ?? d.telefone ?? null, itens, subtotal: bruto, desconto, frete, freteInfo, total, cfg });
   await mkdir(pasta(), { recursive: true });
   const arquivo = `orcamento-${numeroFormatado(o.numero)}-${o.id.slice(0, 6)}.pdf`;
   await writeFile(path.join(pasta(), arquivo), pdf);
@@ -291,7 +355,10 @@ export async function montarOrcamento(id: string, extra: { vendedorId?: string |
 
   if (!pend.length) return enviarOrcamento(id, null);
   if (negociacaoId) await registrar(negociacaoId, null, "nota", `Orçamento nº ${numeroFormatado(o.numero)} (${brl(total)}) aguardando aprovação: ${pend.join("; ")}.`);
-  if (o.chat && o.conexaoId && o.status === "coletando") {
+  if (o.canal === "email" && o.status === "coletando" && d.email) {
+    const { responderCliente } = await import("./email");
+    await responderCliente(o.id, `Obrigado${d.nome ? `, ${d.nome.split(" ")[0]}` : ""}! Já recebi tudo. Um vendedor vai conferir os valores e o frete e te envio o orçamento em seguida por aqui.`).catch(() => {});
+  } else if (o.chat && o.conexaoId && o.status === "coletando") {
     const { sendMessage } = await import("../whatsapp/service");
     await sendMessage(o.chat, `Prontinho${d.nome ? `, ${d.nome.split(" ")[0]}` : ""}! Um vendedor vai conferir os valores e te envio o orçamento em seguida por aqui.`, "ia", { conexao: o.conexaoId });
   }
@@ -326,7 +393,15 @@ export async function enviarOrcamento(id: string, userId: string | null) {
       enviados.push("WhatsApp");
     } catch (e) { erros.push(`WhatsApp: ${e instanceof Error ? e.message : e}`); }
   }
-  if (o.dados.email) {
+  if (o.dados.email && o.canal === "email") {
+    // Pedido que chegou por e-mail: responde na mesma conversa, pela caixa da loja.
+    try {
+      const { responderCliente } = await import("./email");
+      const ok = await responderCliente(o.id, linhas.join("\n").replace("responder aqui", "responder este e-mail") + "\n\nO orçamento completo está no PDF em anexo.", [{ nome: `Orcamento-${num}.pdf`, conteudo: pdf, mime: "application/pdf" }]);
+      if (ok) enviados.push("e-mail");
+    } catch (e) { erros.push(`E-mail: ${e instanceof Error ? e.message : e}`); }
+  }
+  if (o.dados.email && !enviados.includes("e-mail")) {
     try {
       const marca = await marcaDa(lojaValida(o.loja));
       const texto = linhas.join("\n").replace(/\*/g, "") + `\n\n${marca.nome}`;
@@ -352,7 +427,7 @@ export async function enviarOrcamento(id: string, userId: string | null) {
 
 async function negociacaoDoOrcamento(o: typeof schema.orcamentos.$inferSelect, total: number, vendedorId: string | null) {
   const d = o.dados;
-  const tel = soDig(o.chat).replace(/^55(?=\d{10,11}$)/, "");
+  const tel = soDig(o.chat ?? d.telefone).replace(/^55(?=\d{10,11}$)/, "");
   let nid = o.negociacaoId ?? (tel ? (await negociacoesDoTelefone(tel))[0]?.id : null) ?? null;
   if (!nid) {
     const [funil] = await garantirFunil();

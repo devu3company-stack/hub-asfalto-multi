@@ -79,6 +79,19 @@ export const PROVIDERS: ProviderDef[] = [
     ],
   },
   {
+    id: "gmail_cotacoes",
+    porLoja: true,
+    name: "E-mail de cotações (Gmail)",
+    description: "O hub lê os e-mails novos desta conta, separa os pedidos de cotação e monta o orçamento. Os e-mails continuam na caixa como estão (não marca como lido).",
+    docs: "https://support.google.com/accounts/answer/185833",
+    fields: [
+      { key: "user", label: "E-mail do Gmail", placeholder: "lojadoasfalto@gmail.com" },
+      { key: "pass", label: "Senha de app (16 letras)", secret: true, help: "Conta Google › Segurança › Verificação em duas etapas (ligada) › Senhas de app. Não é a senha normal do Gmail." },
+      { key: "fromName", label: "Nome nas respostas", placeholder: "Loja do Asfalto", optional: true },
+      { key: "responder", label: "Responder pedindo o que faltar?", placeholder: "sim", optional: true, help: "sim: o hub responde o cliente perguntando só o que falta. não: todo pedido vai direto para um vendedor." },
+    ],
+  },
+  {
     id: "melhorenvio",
     name: "Fretes — Melhor Envio",
     description: "Cotação gratuita com Correios, Jadlog, Azul Cargo, Loggi e outras. Token em Melhor Envio › Integrações › Permissões de acesso.",

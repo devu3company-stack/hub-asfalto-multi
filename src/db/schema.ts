@@ -774,6 +774,9 @@ export type DadosOrcamento = {
   entrega?: "entrega" | "retirada" | null; cep?: string | null; cidade?: string | null;
   nome?: string | null; documento?: string | null; email?: string | null; semEmail?: boolean;
   ultimaPergunta?: string | null; perguntas?: number;
+  /** Pedido que chegou por e-mail: telefone lido no texto e a troca de e-mails (para ler as respostas e responder na mesma conversa). */
+  telefone?: string | null;
+  emails?: { deCliente: boolean; texto: string; assunto: string; messageId: string | null; em: string }[];
 };
 export type ItemOrcamento = { produtoId: string; codigo: string | null; descricao: string; unidade: string | null; quantidade: number; valorUnit: number; descontoPct: number; total: number };
 

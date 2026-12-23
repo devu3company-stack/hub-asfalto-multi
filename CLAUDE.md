@@ -130,7 +130,8 @@ Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
 - Envio: resumo + PDF (`pdf.ts`, pdf-lib, numerado) no WhatsApp e, se o cliente deu e-mail, por SMTP (`enviarEmailDireto`). CRM: cria/atualiza a negociação, valor e etapa "Orçamento enviado".
 - Cliente pede uma pessoa ou desconto especial → passa para o vendedor e pausa a IA na conversa. Config no setting `orcamento.config` (tela Configurar agente, só admin). PDFs em `/app/data/orcamentos`, servidos em `/api/orcamentos/<id>/pdf` (só quem tem CRM).
 - Teste local com WhatsApp, IA e frete falsos: `ORCAMENTO_ESPERA_MS` encurta a espera de 4 s que junta mensagens seguidas.
-- Falta: receber pedidos de orçamento pelo e-mail (depende da conta Gmail/Workspace) e follow-up automático do orçamento enviado.
+- **Pedidos por e-mail** (`orcamentos/email.ts`): integração "E-mail de cotações (Gmail)" por loja (`gmail_cotacoes@<loja>`, IMAP/SMTP do Gmail com senha de app). O worker lê a cada 2 min só os e-mails novos (UID guardado em `cotacoes.email.<loja>`; não marca como lido), ignora automáticos/listas, a IA decide se é cotação, e `continuarOrcamentoEmail` pede tudo o que falta de uma vez (até 2 vezes) respondendo na mesma conversa (`In-Reply-To`). Depois vai para aprovação e o PDF sai pela mesma caixa. A troca fica em `orcamentos.dados.emails`. Com `responder = não`, todo pedido vai direto para o vendedor.
+- Falta: follow-up automático do orçamento enviado.
 
 ### Treinamento da IA (`/ia`, `src/lib/ia-treino.ts`)
 - Módulo próprio no menu (ADMIN e COMERCIAL editam; ATENDIMENTO e MARKETING veem). Instruções (`ia.instrucoes`, saíram de WhatsApp › Configurações), base de conhecimento (setting `ia.conhecimento`, JSON com assunto/texto/ativo, até 20 mil caracteres entram em toda resposta) e atalho para os Manuais.
@@ -227,7 +228,7 @@ Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
 3. Construtor visual de fluxos: **feito** (sem ramificações; se precisarem de "se / senão", mudar o motor).
 4. Comparar com o "Inteligência Bot" (o chatbot que usam hoje no número principal). Esperando prints do cliente.
 5. Sistema de SEO (escopo não definido).
-6. Orçamentos com aprovação do vendedor: pelo WhatsApp já funciona (automação "Pedido de preço / orçamento"). **Falta o Gmail**: definir a conta, a forma de acesso (OAuth ou IMAP com senha de app) e o que conta como pedido de orçamento.
+6. Orçamentos por e-mail: **feito** com Gmail + senha de app (as duas contas são @gmail.com). Falta conectar as contas reais em Integrações.
 7. Documento das integrações: **feito** em `docs/conectar-integracoes.md`.
 8. Versões de API e apps externos (visto em 12/2026): Google Ads `v21` (padrão do código) desligado em 05/08/2026; Meta `v21.0` sai em 21/01/2027; Shopify não cria mais app com token fixo desde 01/01/2026 (loja nova precisa de ajuste no hub).
 
