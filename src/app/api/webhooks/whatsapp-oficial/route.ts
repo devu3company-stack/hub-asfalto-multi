@@ -25,7 +25,10 @@ type MetaMsg = { id: string; from: string; type: string; image?: MetaMidia; audi
 export async function POST(req: NextRequest) {
   const cfg = await getConfig("whatsapp_oficial");
   const raw = await req.text();
-  if (!cfg?.appSecret || !verifyMetaSignature(raw, req.headers.get("x-hub-signature-256"), cfg.appSecret)) {
+  // Aceita a chave do app principal e as de outros apps que mandam avisos para cá (ex.: app no portfólio do cliente).
+  const chaves = [cfg?.appSecret, ...String(cfg?.appSecretsExtras ?? "").split(/[\s,;]+/)].filter((c): c is string => !!c);
+  const assinatura = req.headers.get("x-hub-signature-256");
+  if (!cfg || !chaves.some((c) => verifyMetaSignature(raw, assinatura, c))) {
     return NextResponse.json({ error: "assinatura inválida" }, { status: 401 });
   }
   const body = JSON.parse(raw);

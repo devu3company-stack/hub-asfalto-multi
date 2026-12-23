@@ -100,6 +100,7 @@ export const PROVIDERS: ProviderDef[] = [
       { key: "accessToken", label: "Token de acesso permanente", secret: true, help: "Gerado por um usuário do sistema no Business Manager." },
       { key: "appSecret", label: "Chave secreta do app", secret: true, help: "Meta for Developers › seu app › Configurações › Básico." },
       { key: "verifyToken", label: "Token de verificação do webhook", help: "Invente uma palavra e use a mesma no cadastro do webhook na Meta." },
+      { key: "appSecretsExtras", label: "Chaves secretas de outros apps", secret: true, optional: true, help: "Só se outro app da Meta (por exemplo, um app no portfólio do cliente) também mandar avisos para este webhook. Separe por espaço. Use o mesmo token de verificação no cadastro do webhook desse app." },
       { key: "apiVersion", label: "Versão da API", placeholder: "v21.0", optional: true },
       { key: "appId", label: "ID do app", optional: true, placeholder: "Ex.: 1234567890123456", help: "Para o WhatsApp coexistente. Meta for Developers › seu app › Configurações › Básico." },
       { key: "configId", label: "ID da configuração do cadastro incorporado", optional: true, placeholder: "Ex.: 1234567890123456", help: "Para o WhatsApp coexistente. Meta for Developers › Login do Facebook para empresas › Configurações › criar com a variação Cadastro incorporado (Embedded Signup)." },
