@@ -4,7 +4,7 @@ import { db, schema } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { getSetting } from "@/lib/settings";
 import { getConfig } from "@/lib/integrations/store";
-import { chaveLoja, LOJAS, lojaValida, nomeLoja } from "@/lib/lojas";
+import { chaveLoja, LOJAS, lojaValida, nomeLoja, temShopify } from "@/lib/lojas";
 import { omieDestino } from "@/lib/lojas-server";
 import { contasECategorias } from "@/lib/pedidos";
 import { PageHeader, Badge, Stat, brl } from "@/components/ui";
@@ -26,7 +26,7 @@ export default async function Pedidos({ searchParams }: { searchParams: { loja?:
   const user = await requireModule("pedidos");
   const editor = can(user.role, "pedidos", "edit");
   const admin = can(user.role, "integracoes", "edit");
-  const loja = lojaValida(searchParams.loja);
+  const loja = lojaValida(searchParams.loja ?? LOJAS.find((l) => l.shopify)?.id);
   const P = schema.pedidos;
   const filtro = searchParams.status && STATUS[searchParams.status] ? eq(P.status, searchParams.status) : undefined;
   const [lista, [tot], shopify, destino, auto, estoqueAuto, cc, cat] = await Promise.all([
@@ -56,7 +56,9 @@ export default async function Pedidos({ searchParams }: { searchParams: { loja?:
         <Stat label="Com erro" value={String(tot.erros)} tone={tot.erros ? "red" : "default"} />
       </div>
 
-      {!shopify && <div className="card text-sm text-graphite">Conecte a Shopify da {nomeLoja(loja)} em Integrações para os pedidos chegarem aqui.</div>}
+      {!shopify && (temShopify(loja)
+        ? <div className="card text-sm text-graphite">Conecte a Shopify da {nomeLoja(loja)} em Integrações para os pedidos chegarem aqui.</div>
+        : <div className="card text-sm text-graphite">A {nomeLoja(loja)} não vende pela Shopify por enquanto (só landing page e site). Os pedidos da Shopify são os da {LOJAS.filter((l) => l.shopify).map((l) => l.nome).join(" e ")}.</div>)}
 
       <section className="card flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">

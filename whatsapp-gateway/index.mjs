@@ -101,15 +101,23 @@ async function start(s) {
     // Agenda do celular + nome do perfil: para mostrar o nome de quem não está salvo e achar o número por trás do "@lid".
     const guardar = (c) => {
       if (!c?.id) return;
-      const antes = s.contatos.get(c.id) ?? {};
+      // Baileys 7: "id" é o que o WhatsApp mandar; "phoneNumber" vem quando o id é LID e "lid" quando o id é o número.
+      const pnId = c.id.endsWith("@lid") && c.phoneNumber ? c.phoneNumber : c.id;
+      if (c.id.endsWith("@lid") && c.phoneNumber) s.lids.set(c.id, c.phoneNumber);
+      if (c.id.endsWith("@s.whatsapp.net") && c.lid) s.lids.set(c.lid, c.id);
+      const antes = s.contatos.get(pnId) ?? {};
       const novo = { ...antes };
       for (const k of ["name", "notify", "verifiedName", "lid"]) if (c[k]) novo[k] = c[k];
-      s.contatos.set(c.id, novo);
-      if (c.id.endsWith("@s.whatsapp.net") && c.lid) s.lids.set(c.lid, c.id);
+      s.contatos.set(pnId, novo);
     };
+    const mapear = (lid, pn) => { if (lid && pn) s.lids.set(String(lid), String(pn)); };
     sock.ev.on("contacts.upsert", (cs) => cs.forEach(guardar));
     sock.ev.on("contacts.update", (cs) => cs.forEach(guardar));
-    sock.ev.on("messaging-history.set", ({ contacts }) => contacts?.forEach(guardar));
+    sock.ev.on("messaging-history.set", ({ contacts, lidPnMappings }) => {
+      contacts?.forEach(guardar);
+      lidPnMappings?.forEach((x) => mapear(x.lid, x.pn));
+    });
+    sock.ev.on("lid-mapping.update", (x) => { for (const it of Array.isArray(x) ? x : [x]) mapear(it?.lid, it?.pn); });
 
     sock.ev.on("connection.update", async (u) => {
       if (u.qr) {
@@ -159,8 +167,10 @@ async function start(s) {
         // WhatsApp esconde o número de alguns contatos (jid "@lid"): usa o número real quando ele vem junto ou já é conhecido.
         let pn = null;
         if (jid.endsWith("@lid")) {
-          pn = m.key.senderPn || s.lids.get(jid) || null;
-          if (m.key.senderPn) s.lids.set(jid, m.key.senderPn);
+          const alt = m.key.remoteJidAlt || m.key.senderPn || null; // Baileys 7: remoteJidAlt traz o número
+          pn = (alt && String(alt).endsWith("@s.whatsapp.net") ? alt : null) || s.lids.get(jid) || null;
+          if (!pn) pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(jid).catch?.(() => null) ?? null;
+          if (pn) { pn = String(pn).replace(/:\d+@/, "@"); s.lids.set(jid, pn); }
         }
         const chatJid = pn || jid;
         if (!m.key.fromMe && m.pushName) guardar({ id: chatJid, notify: m.pushName });

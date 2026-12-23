@@ -4,7 +4,7 @@ Leia este arquivo antes de mexer no código. Ele resume o que já foi feito, com
 Responda sempre em **português do Brasil**.
 
 ## O que é
-Hub interno da Asfalto Multi (cliente da U3 Company / Jesimiel). Atende **duas lojas: Asfalto Multi e LojaDoAsfalto**.
+Hub interno da Asfalto Multi (cliente da U3 Company / Jesimiel). Atende **duas lojas: Asfalto Multi e LojaDoAsfalto**. A Asfalto Multi **não tem Shopify** por enquanto (só landing page e site): `LOJAS[].shopify = false` esconde a integração.
 Junta ERP Omie, Shopify, WhatsApp, CRM, fretes, entregas, e-mail marketing, automações e disparos num só sistema.
 
 - Produção: https://hub.u3company.com
@@ -14,7 +14,7 @@ Junta ERP Omie, Shopify, WhatsApp, CRM, fretes, entregas, e-mail marketing, auto
 ## Stack
 - Next.js 14 (App Router, `output: standalone`), Server Actions com `useFormState`, Tailwind
 - Drizzle ORM + postgres-js; migrações em `drizzle/` (0000–0019), rodadas por `scripts/migrate.ts`
-- Gateway do WhatsApp em `whatsapp-gateway/index.mjs` (Baileys 6.7.x), container separado
+- Gateway do WhatsApp em `whatsapp-gateway/index.mjs` (Baileys 7.3), container separado. Com o 6.7.x as mensagens recebidas paravam de chegar ("Bad MAC" nos contatos `@lid`): no 7 o número real vem em `key.remoteJidAlt`, no evento `lid-mapping.update` e em `signalRepository.lidMapping.getPNForLID`.
 - Docker Compose: `docker-compose.yml` + `docker-compose.caddy.yml` (Caddy faz o HTTPS). Projeto compose: `hub-asfalto`
 - `src/instrumentation.ts` liga dois workers: e-mail + automações (a cada 60 s) e disparos (a cada 5 s)
 - O Dockerfile instala ffmpeg (conversão de áudio). O `next.config.mjs` tem `serverActions.bodySizeLimit = 20mb` e

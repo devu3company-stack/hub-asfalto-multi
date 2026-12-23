@@ -151,6 +151,6 @@ export const PROVIDERS: ProviderDef[] = [
 
 /** Lista final: integrações por loja aparecem uma vez para cada loja (ex.: "shopify@lojadoasfalto"). */
 export const INTEGRACOES: ProviderDef[] = PROVIDERS.flatMap((p) =>
-  p.porLoja ? LOJAS.map((l) => ({ ...p, id: `${p.id}@${l.id}`, loja: l.id, name: `${p.name} · ${l.nome}` })) : [p]);
+  p.porLoja ? LOJAS.filter((l) => p.id !== "shopify" || l.shopify).map((l) => ({ ...p, id: `${p.id}@${l.id}`, loja: l.id, name: `${p.name} · ${l.nome}` })) : [p]);
 
 export const providerById = (id: string) => INTEGRACOES.find((p) => p.id === id);
