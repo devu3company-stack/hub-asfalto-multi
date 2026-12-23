@@ -134,6 +134,13 @@
       "when": 1796240671997,
       "tag": "0018_compras_estoque",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797988430192,
+      "tag": "0019_orcamentos",
+      "breakpoints": true
     }
   ]
 }

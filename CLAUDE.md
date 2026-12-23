@@ -13,7 +13,7 @@ Junta ERP Omie, Shopify, WhatsApp, CRM, fretes, entregas, e-mail marketing, auto
 
 ## Stack
 - Next.js 14 (App Router, `output: standalone`), Server Actions com `useFormState`, Tailwind
-- Drizzle ORM + postgres-js; migrações em `drizzle/` (0000–0018), rodadas por `scripts/migrate.ts`
+- Drizzle ORM + postgres-js; migrações em `drizzle/` (0000–0019), rodadas por `scripts/migrate.ts`
 - Gateway do WhatsApp em `whatsapp-gateway/index.mjs` (Baileys 6.7.x), container separado
 - Docker Compose: `docker-compose.yml` + `docker-compose.caddy.yml` (Caddy faz o HTTPS). Projeto compose: `hub-asfalto`
 - `src/instrumentation.ts` liga dois workers: e-mail + automações (a cada 60 s) e disparos (a cada 5 s)
@@ -121,6 +121,16 @@ Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
   7. automações `whatsapp.mensagem`
   8. resposta da IA
 - Testes antigos do WhatsApp já foram apagados da produção.
+
+### Agente de orçamento (`src/lib/orcamentos/*`, `src/app/(app)/crm/orcamentos`)
+- No WhatsApp (números com IA ligada), quando o cliente pede preço/orçamento (`INTENCAO`) ou já está numa coleta aberta (`orcamentos.status = coletando`, até 48 h), o agente assume antes das automações e da IA comum.
+- Pergunta só o que falta, uma coisa por vez: produto (lista numerada), quantidade ou área em m² (usa o rendimento), entrega ou retirada (só se houver endereço de retirada), CEP, nome + CPF/CNPJ, e-mail (ou "não").
+- A IA (`extrairJson` em `ai.ts`) só lê as respostas; CEP, CPF/CNPJ e e-mail também são lidos por regra. Preço (`produtos.valorUnit` do Omie), desconto por quantidade (faixas), estoque e frete (`cotar`) são calculados pelo hub.
+- Pendências (sem preço, estoque insuficiente, sem frete, acima do limite, modo "aprovar") → status `aprovacao`; o vendedor envia em CRM › Orçamentos. Sem pendência no modo automático → envia sozinho.
+- Envio: resumo + PDF (`pdf.ts`, pdf-lib, numerado) no WhatsApp e, se o cliente deu e-mail, por SMTP (`enviarEmailDireto`). CRM: cria/atualiza a negociação, valor e etapa "Orçamento enviado".
+- Cliente pede uma pessoa ou desconto especial → passa para o vendedor e pausa a IA na conversa. Config no setting `orcamento.config` (tela Configurar agente, só admin). PDFs em `/app/data/orcamentos`, servidos em `/api/orcamentos/<id>/pdf` (só quem tem CRM).
+- Teste local com WhatsApp, IA e frete falsos: `ORCAMENTO_ESPERA_MS` encurta a espera de 4 s que junta mensagens seguidas.
+- Falta: receber pedidos de orçamento pelo e-mail (depende da conta Gmail/Workspace) e follow-up automático do orçamento enviado.
 
 ### Fretes (`src/lib/frete/*`, `src/app/(app)/fretes`)
 - Motor próprio de cotação com as tabelas das transportadoras (sem Data Frete), mais o Melhor Envio opcional.

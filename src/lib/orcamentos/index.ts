@@ -1,0 +1,404 @@
+import "server-only";
+import { mkdir, readFile, writeFile } from "fs/promises";
+import path from "path";
+import { and, asc, desc, eq, gt, ilike, inArray, sql } from "drizzle-orm";
+import { db, schema } from "../db";
+import type { DadosOrcamento, ItemOrcamento } from "@/db/schema";
+import { getSetting, setSetting } from "../settings";
+import { getConfig } from "../integrations/store";
+import { AI_PROVIDERS, extrairJson, type AiProvider } from "../ai";
+import { acharDocumento, garantirFunil, negociacoesDoTelefone, registrar } from "../crm";
+import { cotar, cepOrigemPadrao } from "../frete";
+import { semMedidas, volumes } from "../produtos";
+import { emailValido } from "../email/contatos";
+import { enviarEmailDireto, marcaDa } from "../email/envio";
+import { lojaValida } from "../lojas";
+import { brl, descontoPorQuantidade, lerConfig, type ConfigOrcamento } from "./config";
+import { gerarPdf, numeroFormatado } from "./pdf";
+
+/*
+ * Agente de orçamento: o cliente pede um orçamento no WhatsApp, o agente pergunta só o que falta
+ * (produto, quantidade ou área, entrega ou retirada, CEP, nome/CPF/CNPJ, e-mail), o hub calcula
+ * preço, desconto por quantidade, estoque e frete — a IA só entende as respostas, não calcula nada —
+ * e gera o PDF numerado. Sem pendência e no modo automático, envia sozinho; senão vai para aprovação.
+ */
+
+const O = schema.orcamentos, N = schema.crmNegociacoes;
+
+export async function configOrcamento() { return lerConfig(await getSetting("orcamento.config")); }
+export async function salvarConfigOrcamento(c: ConfigOrcamento) { await setSetting("orcamento.config", JSON.stringify(c)); }
+
+const pasta = () => path.join(path.dirname(process.env.MANUAIS_DIR ?? "/app/data/manuais"), "orcamentos");
+export async function lerPdf(arquivo: string) { return readFile(path.join(pasta(), path.basename(arquivo))); }
+
+const INTENCAO = /or[çc]amento|cota[çc][ãa]o|\bcotar\b|pre[çc]o|quanto (custa|sai|fica|[ée]|que [ée])\b|qual (o|é o|e o) valor|valor (do|da|de|dos|das)\b|tabela de pre|\bpre[çc]os\b/i;
+const soDig = (s?: string | null) => String(s ?? "").replace(/\D/g, "");
+const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+
+/**
+ * Chamado a cada mensagem do cliente (números com IA ligada). Devolve o id do orçamento quando o
+ * agente de orçamento cuida da mensagem (há uma coleta aberta ou o cliente pediu preço/orçamento).
+ */
+export async function orcamentoDaMensagem(conexaoId: string, chat: string, texto: string): Promise<string | null> {
+  const cfg = await configOrcamento();
+  if (!cfg.ligado || !cfg.produtos.length) return null;
+  const aberto = await db.query.orcamentos.findFirst({
+    where: and(eq(O.conexaoId, conexaoId), eq(O.chat, chat), eq(O.status, "coletando"), gt(O.updatedAt, new Date(Date.now() - 48 * 3600_000))),
+    orderBy: desc(O.createdAt),
+  });
+  if (aberto) return aberto.id;
+  if (!INTENCAO.test(texto)) return null;
+  const [o] = await db.insert(O).values({ loja: cfg.loja, canal: "whatsapp", conexaoId, chat, status: "coletando", dados: { perguntas: 0 } }).returning({ id: O.id });
+  return o.id;
+}
+
+/* ───────────────────────── Coleta dos dados ───────────────────────── */
+
+type Extraido = {
+  produto_id?: string | null; quantidade?: number | null; area_m2?: number | null; entrega?: string | null; cep?: string | null;
+  cidade?: string | null; nome?: string | null; documento?: string | null; email?: string | null; sem_email?: boolean; quer_humano?: boolean; desistiu?: boolean;
+};
+
+async function produtosDoAgente(cfg: ConfigOrcamento) {
+  const ids = cfg.produtos.map((p) => p.produtoId);
+  if (!ids.length) return [];
+  const rows = await db.query.produtos.findMany({ where: inArray(schema.produtos.id, ids) });
+  return cfg.produtos.map((c) => ({ c, p: rows.find((r) => r.id === c.produtoId) })).filter((x): x is { c: typeof x.c; p: NonNullable<typeof x.p> } => Boolean(x.p && x.p.ativo));
+}
+
+async function conversa(conexaoId: string, chat: string, desde: Date) {
+  const M = schema.waMessages;
+  const msgs = await db.query.waMessages.findMany({
+    where: and(eq(M.conexaoId, conexaoId), eq(M.chat, chat), gt(M.createdAt, new Date(desde.getTime() - 10 * 60_000))),
+    orderBy: desc(M.createdAt), limit: 20,
+  });
+  return msgs.reverse();
+}
+
+/** Lê as respostas do cliente com a IA (se houver) e confere tudo com regras. */
+async function extrair(cfg: ConfigOrcamento, dados: DadosOrcamento, lista: Awaited<ReturnType<typeof produtosDoAgente>>, msgs: { fromMe: boolean; text: string }[]) {
+  const doCliente = msgs.filter((m) => !m.fromMe).map((m) => m.text);
+  const ultima = doCliente[doCliente.length - 1] ?? "";
+  const tudo = doCliente.join("\n");
+  const novo: DadosOrcamento = {};
+  let querHumano = false, desistiu = false;
+
+  // 1) IA: entende linguagem natural ("uns 30 sacos", "retiro aí", "pode mandar no meu email").
+  const provider = (await getSetting("ia.provedor")) as AiProvider;
+  const iaCfg = AI_PROVIDERS.includes(provider) ? await getConfig(provider) : null;
+  if (iaCfg) {
+    const produtosTxt = lista.map(({ c, p }, i) => `${i + 1}) id=${p.id} | ${p.descricao} | unidade ${p.unidade ?? "un"}${c.rendimentoM2 ? ` | rende ${c.rendimentoM2} m² por unidade` : ""}`).join("\n");
+    const system =
+      "Você lê uma conversa de WhatsApp de um cliente pedindo orçamento e extrai os dados que ELE informou. Não invente nada: o que o cliente não disse fica null.\n" +
+      `Produtos que podem ser orçados (use o id exato; se o cliente responder com o número da lista, use o produto desse número):\n${produtosTxt}\n` +
+      `Dados já anotados: ${JSON.stringify(dados)}. A última pergunta feita foi sobre: ${dados.ultimaPergunta ?? "nada ainda"}.\n` +
+      "Campos: produto_id (string|null), quantidade (número de unidades|null), area_m2 (número|null, quando o cliente der a área em vez da quantidade), " +
+      "entrega (\"entrega\"|\"retirada\"|null), cep (8 dígitos|null), cidade (string|null), nome (nome da pessoa ou empresa|null), documento (CPF ou CNPJ só dígitos|null), " +
+      "email (string|null), sem_email (true se ele disse que não quer por e-mail), quer_humano (true se pediu para falar com uma pessoa, reclamou ou pediu condição especial/desconto), " +
+      "desistiu (true se disse que não quer mais o orçamento).";
+    const j = await extrairJson<Extraido>(provider, iaCfg, system, msgs.map((m) => `${m.fromMe ? "Atendente" : "Cliente"}: ${m.text}`).join("\n")).catch(() => null);
+    if (j) {
+      if (j.produto_id && lista.some((x) => x.p.id === j.produto_id)) novo.produtoId = j.produto_id;
+      if (Number(j.quantidade) > 0 && Number(j.quantidade) < 1e6) novo.quantidade = Math.ceil(Number(j.quantidade));
+      if (Number(j.area_m2) > 0 && Number(j.area_m2) < 1e7) novo.areaM2 = Number(j.area_m2);
+      if (j.entrega === "entrega" || j.entrega === "retirada") novo.entrega = j.entrega;
+      if (soDig(j.cep).length === 8) novo.cep = soDig(j.cep);
+      if (j.cidade) novo.cidade = String(j.cidade).slice(0, 60);
+      if (j.nome && String(j.nome).trim().length >= 2) novo.nome = String(j.nome).trim().slice(0, 80);
+      const d = j.documento ? acharDocumento(String(j.documento)) : null;
+      if (d) novo.documento = d.numero;
+      if (j.email && emailValido(String(j.email).trim().toLowerCase())) novo.email = String(j.email).trim().toLowerCase();
+      if (j.sem_email) novo.semEmail = true;
+      querHumano = Boolean(j.quer_humano);
+      desistiu = Boolean(j.desistiu);
+    }
+  }
+
+  // 2) Regras: confirmam e completam o que dá para ler sem IA.
+  const cep = tudo.match(/\b\d{5}-?\d{3}\b/g)?.pop();
+  if (cep) novo.cep = soDig(cep);
+  const doc = acharDocumento(tudo);
+  if (doc) novo.documento = doc.numero;
+  const em = tudo.match(EMAIL_RE)?.[0]?.toLowerCase();
+  if (em && emailValido(em)) novo.email = em;
+  const ult = ultima.trim().toLowerCase();
+  switch (dados.ultimaPergunta) {
+    case "produto": {
+      const n = Number(ult.match(/^\d{1,2}$/)?.[0]);
+      if (n >= 1 && n <= lista.length) novo.produtoId = lista[n - 1].p.id;
+      if (!novo.produtoId) {
+        const achado = lista.find(({ p }) => p.descricao.toLowerCase().split(/\s+/).filter((w) => w.length > 3).some((w) => ult.includes(w)));
+        if (achado && lista.length === 1) novo.produtoId = achado.p.id;
+      }
+      break;
+    }
+    case "quantidade": {
+      const num = Number((ult.match(/\d+(?:[.,]\d+)?/)?.[0] ?? "").replace(",", "."));
+      if (num > 0 && novo.quantidade == null && novo.areaM2 == null) {
+        if (/m\s*²|m2|metro/.test(ult)) novo.areaM2 = num; else novo.quantidade = Math.ceil(num);
+      }
+      break;
+    }
+    case "entrega":
+      if (!novo.entrega) novo.entrega = /retir|busco|buscar|pego|pegar/.test(ult) ? "retirada" : /entreg|envi|mand/.test(ult) ? "entrega" : undefined;
+      break;
+    case "email":
+      if (!novo.email && /\bn[ãa]o\b|dispenso|s[óo] (pelo|no) (whats|zap)/.test(ult)) novo.semEmail = true;
+      break;
+    case "nome":
+      if (!novo.nome && !iaCfg) {
+        const n = ultima.replace(/\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}|\d{3}\.?\d{3}\.?\d{3}-?\d{2}/g, "").replace(/[^\p{L}\s.&-]/gu, " ").replace(/\s+/g, " ").trim();
+        if (n.length >= 2) novo.nome = n.slice(0, 80);
+      }
+      break;
+  }
+  if (lista.length === 1 && !novo.produtoId && !dados.produtoId) novo.produtoId = lista[0].p.id;
+  if (/falar com (uma )?(pessoa|atendente|vendedor|humano)|atendente humano/i.test(ultima)) querHumano = true;
+  return { novo, querHumano, desistiu };
+}
+
+function proximaPergunta(cfg: ConfigOrcamento, d: DadosOrcamento, rendimento: number) {
+  if (!d.produtoId) return "produto";
+  if (!d.quantidade && !(d.areaM2 && rendimento)) return "quantidade";
+  if (!d.entrega) return cfg.retirada ? "entrega" : null;
+  if (d.entrega === "entrega" && !d.cep) return "cep";
+  if (!d.nome) return "nome";
+  if (!d.email && !d.semEmail) return "email";
+  return null;
+}
+
+function textoPergunta(qual: string, lista: Awaited<ReturnType<typeof produtosDoAgente>>, rendimento: number, unidade: string) {
+  switch (qual) {
+    case "produto":
+      return `Qual destes produtos você precisa?\n${lista.slice(0, 8).map(({ p }, i) => `${i + 1}) ${p.descricao}`).join("\n")}\n\nÉ só responder com o número.`;
+    case "quantidade":
+      return rendimento
+        ? `Quantos ${unidade} você precisa? Se preferir, me diga o tamanho da área em m² que eu calculo a quantidade.`
+        : `Quantos ${unidade} você precisa?`;
+    case "entrega": return "Vai ser entrega no endereço ou retirada aqui na fábrica?";
+    case "cep": return "Qual o CEP do local de entrega?";
+    case "nome": return "Para o orçamento, me passa seu nome (ou o nome da empresa) e, se tiver, o CPF ou CNPJ.";
+    case "email": return "Quer receber o orçamento também por e-mail? Se sim, me manda o e-mail. Se não precisar, é só responder \"não\".";
+    default: return "";
+  }
+}
+
+const emAndamento = new Set<string>();
+
+/** Continua a coleta do orçamento depois de uma mensagem do cliente. */
+export async function continuarOrcamento(id: string, extra: { vendedorId?: string | null } = {}) {
+  if (emAndamento.has(id)) return;
+  emAndamento.add(id);
+  try {
+    // Junta mensagens que o cliente manda em sequência.
+    await new Promise((r) => setTimeout(r, Number(process.env.ORCAMENTO_ESPERA_MS ?? 4000)));
+    const o = await db.query.orcamentos.findFirst({ where: eq(O.id, id) });
+    if (!o || o.status !== "coletando" || !o.chat || !o.conexaoId) return;
+    const { sendMessage, setAiPaused } = await import("../whatsapp/service");
+    const chatRow = await db.query.waChats.findFirst({ where: and(eq(schema.waChats.conexaoId, o.conexaoId), eq(schema.waChats.chat, o.chat)) });
+    if (chatRow?.aiPaused) return; // atendente humano assumiu
+    const msgs = await conversa(o.conexaoId, o.chat, o.createdAt);
+    if (!msgs.length || msgs[msgs.length - 1].fromMe) return; // já respondido
+    const cfg = await configOrcamento();
+    const lista = await produtosDoAgente(cfg);
+    if (!lista.length) return;
+
+    const { novo, querHumano, desistiu } = await extrair(cfg, o.dados, lista, msgs);
+    const dados: DadosOrcamento = { ...o.dados };
+    for (const [k, v] of Object.entries(novo)) if (v !== undefined && v !== null) (dados as Record<string, unknown>)[k] = v;
+    const enviar = (t: string) => sendMessage(o.chat!, t, "ia", { conexao: o.conexaoId });
+
+    if (desistiu) {
+      await db.update(O).set({ status: "descartado", dados, updatedAt: new Date() }).where(eq(O.id, id));
+      await enviar("Tudo bem! Se precisar de um orçamento depois, é só chamar aqui. 🙂");
+      return;
+    }
+    if (querHumano || (dados.perguntas ?? 0) >= 10) {
+      await db.update(O).set({ status: "aprovacao", dados, pendencias: ["O cliente pediu atendimento de uma pessoa"], updatedAt: new Date() }).where(eq(O.id, id));
+      await enviar("Certo! Vou pedir para um vendedor continuar seu atendimento por aqui. 🙂");
+      await setAiPaused(o.chat, true, o.conexaoId);
+      return;
+    }
+
+    const item = lista.find((x) => x.p.id === dados.produtoId);
+    const rend = item?.c.rendimentoM2 ?? 0;
+    const qual = proximaPergunta(cfg, dados, rend);
+    if (qual) {
+      const intro = (dados.perguntas ?? 0) === 0 ? "Oi! Vou montar seu orçamento agora mesmo. " : "";
+      dados.ultimaPergunta = qual;
+      dados.perguntas = (dados.perguntas ?? 0) + 1;
+      await db.update(O).set({ dados, updatedAt: new Date() }).where(eq(O.id, id));
+      await enviar(intro + textoPergunta(qual, lista, rend, (item?.p.unidade || "unidades").toLowerCase().replace(/^un$/, "unidades").replace(/^sc$/, "sacos")));
+      return;
+    }
+
+    if (!dados.entrega) dados.entrega = "entrega";
+    dados.ultimaPergunta = null;
+    await db.update(O).set({ dados, updatedAt: new Date() }).where(eq(O.id, id));
+    await enviar("Perfeito, já tenho tudo! Estou calculando o valor e o frete, um instante...");
+    await montarOrcamento(id, { vendedorId: extra.vendedorId ?? null });
+  } finally {
+    emAndamento.delete(id);
+  }
+}
+
+/* ───────────────────────── Cálculo, PDF e envio ───────────────────────── */
+
+/** Calcula preço, desconto, estoque e frete, gera o PDF e decide se envia ou vai para aprovação. */
+export async function montarOrcamento(id: string, extra: { vendedorId?: string | null } = {}) {
+  const o = await db.query.orcamentos.findFirst({ where: eq(O.id, id) });
+  if (!o) throw new Error("Orçamento não encontrado.");
+  const cfg = await configOrcamento();
+  const d = o.dados;
+  const pc = cfg.produtos.find((x) => x.produtoId === d.produtoId);
+  const p = d.produtoId ? await db.query.produtos.findFirst({ where: eq(schema.produtos.id, d.produtoId) }) : null;
+  if (!p) throw new Error("Produto do orçamento não encontrado.");
+  const pend: string[] = [];
+  const qtd = d.quantidade ?? (d.areaM2 && pc?.rendimentoM2 ? Math.ceil(d.areaM2 / pc.rendimentoM2) : 0);
+  if (!qtd) pend.push("Quantidade não informada");
+  if (!p.valorUnit) pend.push("Produto sem preço no cadastro (Omie)");
+  const pct = descontoPorQuantidade(pc?.faixas ?? [], qtd);
+  const bruto = Math.round(qtd * p.valorUnit * 100) / 100;
+  const desconto = Math.round(bruto * pct) / 100;
+  const itens: ItemOrcamento[] = [{ produtoId: p.id, codigo: p.codigo, descricao: p.descricao, unidade: p.unidade, quantidade: qtd, valorUnit: p.valorUnit, descontoPct: pct, total: Math.round((bruto - desconto) * 100) / 100 }];
+  if (p.estoque !== null && p.estoque < qtd) pend.push(`Estoque insuficiente: ${p.estoque} disponíveis no Omie`);
+
+  let frete = 0, freteInfo: string | null = null;
+  if (d.entrega !== "retirada") {
+    if (semMedidas(p)) pend.push("Produto sem peso e medidas: frete não calculado");
+    else {
+      const origem = await cepOrigemPadrao(o.loja);
+      const c = origem && d.cep ? await cotar(origem, d.cep, volumes(p, qtd).itens.map((it) => ({ descricao: p.descricao, ...it }))).catch(() => null) : null;
+      const melhor = c?.opcoes[0];
+      if (melhor) {
+        frete = Math.round(melhor.valor * 100) / 100;
+        freteInfo = [melhor.transportadora, melhor.servico, melhor.prazoDias ? `${melhor.prazoDias} dia(s) úteis` : ""].filter(Boolean).join(" · ");
+      } else pend.push(origem ? "Nenhuma transportadora cadastrada atende esse CEP" : "CEP de origem não configurado em Fretes");
+    }
+  }
+  const total = Math.round((bruto - desconto + frete) * 100) / 100;
+  if (cfg.limiteSemAprovacao > 0 && total > cfg.limiteSemAprovacao) pend.push(`Total acima de ${brl(cfg.limiteSemAprovacao)}`);
+  if (cfg.modo === "aprovar") pend.push("Modo de aprovação: o vendedor confere antes de enviar");
+
+  const marca = await marcaDa(lojaValida(o.loja));
+  const pdf = await gerarPdf({ numero: o.numero, data: new Date(), empresa: { nome: marca.nome, site: marca.site }, dados: d, telefone: o.chat, itens, subtotal: bruto, desconto, frete, freteInfo, total, cfg });
+  await mkdir(pasta(), { recursive: true });
+  const arquivo = `orcamento-${numeroFormatado(o.numero)}-${o.id.slice(0, 6)}.pdf`;
+  await writeFile(path.join(pasta(), arquivo), pdf);
+
+  const negociacaoId = await negociacaoDoOrcamento({ ...o, dados: d }, total, extra.vendedorId ?? null).catch((e) => { console.error("orçamento/CRM:", e); return o.negociacaoId; });
+  await db.update(O).set({ itens, subtotal: bruto, desconto, frete, freteInfo, total, pendencias: pend, pdf: arquivo, negociacaoId, status: pend.length ? "aprovacao" : o.status, updatedAt: new Date() }).where(eq(O.id, id));
+
+  if (!pend.length) return enviarOrcamento(id, null);
+  if (negociacaoId) await registrar(negociacaoId, null, "nota", `Orçamento nº ${numeroFormatado(o.numero)} (${brl(total)}) aguardando aprovação: ${pend.join("; ")}.`);
+  if (o.chat && o.conexaoId && o.status === "coletando") {
+    const { sendMessage } = await import("../whatsapp/service");
+    await sendMessage(o.chat, `Prontinho${d.nome ? `, ${d.nome.split(" ")[0]}` : ""}! Um vendedor vai conferir os valores e te envio o orçamento em seguida por aqui.`, "ia", { conexao: o.conexaoId });
+  }
+  return null;
+}
+
+/** Envia o PDF ao cliente (WhatsApp e, se tiver, e-mail) e atualiza o CRM. */
+export async function enviarOrcamento(id: string, userId: string | null) {
+  const o = await db.query.orcamentos.findFirst({ where: eq(O.id, id) });
+  if (!o) throw new Error("Orçamento não encontrado.");
+  if (!o.pdf) throw new Error("O PDF ainda não foi gerado.");
+  const cfg = await configOrcamento();
+  const pdf = await lerPdf(o.pdf);
+  const num = numeroFormatado(o.numero);
+  const validade = new Date(Date.now() + cfg.validadeDias * 86400_000).toLocaleDateString("pt-BR");
+  const linhas = [
+    `Segue seu orçamento nº ${num}${o.dados.nome ? `, ${o.dados.nome.split(" ")[0]}` : ""}:`,
+    "",
+    ...o.itens.map((i) => `• ${i.quantidade} ${(i.unidade ?? "un").toLowerCase()} de ${i.descricao}: ${brl(i.total)}${i.descontoPct ? ` (${i.descontoPct}% de desconto)` : ""}`),
+    o.dados.entrega === "retirada" ? "• Retirada na fábrica" : `• Frete: ${o.frete ? brl(o.frete) : "a confirmar"}${o.freteInfo ? ` (${o.freteInfo})` : ""}`,
+    `*Total: ${brl(o.total)}*`,
+    "",
+    `Válido até ${validade}. Para fechar o pedido é só responder aqui. 🙂`,
+  ];
+  const enviados: string[] = [];
+  const erros: string[] = [];
+  if (o.chat) {
+    try {
+      const { sendMessage } = await import("../whatsapp/service");
+      await sendMessage(o.chat, linhas.join("\n"), "auto", { conexao: o.conexaoId });
+      await sendMessage(o.chat, "", "auto", { conexao: o.conexaoId, midia: { buffer: pdf, mime: "application/pdf", nome: `Orcamento-${num}.pdf`, tipo: "documento" } });
+      enviados.push("WhatsApp");
+    } catch (e) { erros.push(`WhatsApp: ${e instanceof Error ? e.message : e}`); }
+  }
+  if (o.dados.email) {
+    try {
+      const marca = await marcaDa(lojaValida(o.loja));
+      const texto = linhas.join("\n").replace(/\*/g, "") + `\n\n${marca.nome}`;
+      await enviarEmailDireto({
+        loja: lojaValida(o.loja), contaId: cfg.contaEmail, para: o.dados.email,
+        assunto: `Orçamento nº ${num} — ${marca.nome}`, texto,
+        html: `<div style="font-family:Arial,sans-serif;font-size:15px;color:#222;line-height:1.5">${texto.split("\n").map((l) => l ? l.replace(/&/g, "&amp;").replace(/</g, "&lt;") : "").join("<br>")}<p style="color:#666;font-size:13px">O orçamento completo está no PDF em anexo.</p></div>`,
+        anexos: [{ nome: `Orcamento-${num}.pdf`, conteudo: pdf, mime: "application/pdf" }],
+      });
+      enviados.push("e-mail");
+    } catch (e) { erros.push(`E-mail: ${e instanceof Error ? e.message : e}`); }
+  }
+  if (!enviados.length) throw new Error(erros.join(" | ") || "Sem WhatsApp nem e-mail para enviar.");
+  await db.update(O).set({ status: "enviado", enviadoEm: new Date(), decididoPor: userId, updatedAt: new Date() }).where(eq(O.id, id));
+  if (o.negociacaoId) {
+    await moverParaOrcamentoEnviado(o.negociacaoId, o.total);
+    await registrar(o.negociacaoId, userId, "nota", `Orçamento nº ${num} enviado por ${enviados.join(" e ")}: ${brl(o.total)}.${erros.length ? ` Falhou: ${erros.join(" | ")}` : ""}`);
+  }
+  return { enviados, erros };
+}
+
+/* ───────────────────────── CRM ───────────────────────── */
+
+async function negociacaoDoOrcamento(o: typeof schema.orcamentos.$inferSelect, total: number, vendedorId: string | null) {
+  const d = o.dados;
+  const tel = soDig(o.chat).replace(/^55(?=\d{10,11}$)/, "");
+  let nid = o.negociacaoId ?? (tel ? (await negociacoesDoTelefone(tel))[0]?.id : null) ?? null;
+  if (!nid) {
+    const [funil] = await garantirFunil();
+    const etapa = await db.query.crmEtapas.findFirst({ where: eq(schema.crmEtapas.funilId, funil.id), orderBy: asc(schema.crmEtapas.ordem) });
+    if (!etapa) return null;
+    const [{ m }] = await db.select({ m: sql<number>`coalesce(max(${N.ordem}), 0)` }).from(N).where(eq(N.etapaId, etapa.id));
+    const [n] = await db.insert(N).values({
+      funilId: funil.id, etapaId: etapa.id, titulo: `${d.nome || tel || "Cliente"} — Orçamento`, loja: o.loja, contato: d.nome ?? null,
+      telefone: tel || null, documento: d.documento ?? null, email: d.email ?? null, fonte: o.canal === "email" ? "Outro" : "WhatsApp",
+      valor: total, ordem: Number(m) + 1, responsavelId: vendedorId,
+    }).returning({ id: N.id });
+    nid = n.id;
+    await registrar(nid, null, "criada", `Negociação criada pelo agente de orçamento (orçamento nº ${numeroFormatado(o.numero)}).`);
+  } else {
+    await db.update(N).set({
+      valor: total, updatedAt: new Date(),
+      ...(d.documento ? { documento: sql`coalesce(${N.documento}, ${d.documento})` } : {}),
+      ...(d.email ? { email: sql`coalesce(${N.email}, ${d.email})` } : {}),
+      ...(d.nome ? { contato: sql`coalesce(${N.contato}, ${d.nome})` } : {}),
+    }).where(eq(N.id, nid));
+  }
+  return nid;
+}
+
+async function moverParaOrcamentoEnviado(nid: string, total: number) {
+  const n = await db.query.crmNegociacoes.findFirst({ where: eq(N.id, nid) });
+  if (!n) return;
+  const etapa = await db.query.crmEtapas.findFirst({ where: and(eq(schema.crmEtapas.funilId, n.funilId), ilike(schema.crmEtapas.nome, "%or_amento%envi%")) });
+  if (!etapa || etapa.id === n.etapaId) { await db.update(N).set({ valor: total, updatedAt: new Date() }).where(eq(N.id, nid)); return; }
+  const [{ m }] = await db.select({ m: sql<number>`coalesce(max(${N.ordem}), 0)` }).from(N).where(eq(N.etapaId, etapa.id));
+  await db.update(N).set({ etapaId: etapa.id, ordem: Number(m) + 1, valor: total, updatedAt: new Date() }).where(eq(N.id, nid));
+}
+
+/* ───────────────────────── Tela ───────────────────────── */
+
+export async function listarOrcamentos(status?: string) {
+  return db.query.orcamentos.findMany({
+    where: status ? eq(O.status, status) : sql`(${O.status} <> 'coletando' or ${O.updatedAt} > now() - interval '2 days')`,
+    orderBy: desc(O.createdAt), limit: 100,
+  });
+}
+
+export async function descartarOrcamento(id: string, userId: string) {
+  await db.update(O).set({ status: "descartado", decididoPor: userId, updatedAt: new Date() }).where(eq(O.id, id));
+}
+
+export async function marcarResultado(id: string, status: "aceito" | "recusado", userId: string) {
+  await db.update(O).set({ status, decididoPor: userId, updatedAt: new Date() }).where(eq(O.id, id));
+}

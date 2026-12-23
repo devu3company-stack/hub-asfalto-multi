@@ -241,3 +241,14 @@ export async function usoHoje(lojaParam?: string) {
   ]);
   return { conectado: Boolean(cfg), ...limites(cfg), hora: h, dia: d, fila: f };
 }
+
+/** Envio direto (fora da fila de marketing), com anexos. Usado pelos orçamentos. */
+export async function enviarEmailDireto(p: { loja: LojaId; contaId?: string | null; para: string; assunto: string; html: string; texto: string; anexos?: { nome: string; conteudo: Buffer; mime: string }[] }) {
+  const cfg = (p.contaId ? await smtpDaConta(p.contaId) : null) ?? (await smtpDa(p.loja));
+  if (!cfg) throw new Error("Nenhum e-mail de envio configurado (E-mail › Contas de envio ou Integrações › SMTP).");
+  const marca = await marcaDa(p.loja);
+  await transporte(cfg).sendMail({
+    from: remetente(cfg, marca), to: p.para, subject: p.assunto, html: p.html, text: p.texto,
+    attachments: (p.anexos ?? []).map((a) => ({ filename: a.nome, content: a.conteudo, contentType: a.mime })),
+  });
+}

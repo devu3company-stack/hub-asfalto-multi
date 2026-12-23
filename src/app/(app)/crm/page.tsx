@@ -32,6 +32,7 @@ export default async function Crm({ searchParams }: { searchParams: { funil?: st
       <PageHeader title="Funil de vendas" subtitle="Negociações por etapa. Arraste os cartões para mudar de etapa.">
         <div className="flex flex-wrap gap-2">
           {editor && <Link href={`/crm/nova?funil=${funilId}`} className="btn-primary">+ Novo lead</Link>}
+          <Link href="/crm/orcamentos" className="btn-outline">Orçamentos</Link>
           {editor && <Link href="/crm/config" className="btn-outline">Configurar funil</Link>}
         </div>
       </PageHeader>

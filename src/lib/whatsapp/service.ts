@@ -157,6 +157,17 @@ export async function handleIncoming(m: Incoming) {
     return;
   }
 
+  // Agente de orçamento: cliente pediu preço/orçamento (ou está no meio de um). Pergunta o que falta e monta o PDF.
+  const conversaPausada = (await db.query.waChats.findFirst({ where: daConversa(m.conexaoId, m.chat), columns: { aiPaused: true } }))?.aiPaused;
+  if (m.text && !conversaPausada) {
+    const { orcamentoDaMensagem, continuarOrcamento } = await import("../orcamentos");
+    const orc = await orcamentoDaMensagem(m.conexaoId, m.chat, m.text).catch((e) => { console.error("orçamento:", e instanceof Error ? e.message : e); return null; });
+    if (orc) {
+      continuarOrcamento(orc, { vendedorId: cx.userId }).catch((e) => console.error("orçamento:", e instanceof Error ? e.message : e));
+      return;
+    }
+  }
+
   // Automações por palavra-chave respondem primeiro; se alguma pegou a mensagem, a IA não responde em cima.
   const pegou = await disparar("whatsapp.mensagem", { chat: m.chat, telefone: m.chat, conexao: m.conexaoId, vendedorId: cx.userId, nome: m.name ?? null, texto: m.text }, inserted[0].id)
     .catch((e) => { console.error("automação:", e instanceof Error ? e.message : e); return 0; });

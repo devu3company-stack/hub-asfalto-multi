@@ -1,0 +1,83 @@
+import Link from "next/link";
+import { and, asc, eq } from "drizzle-orm";
+import { requireModule } from "@/lib/auth";
+import { db, schema } from "@/lib/db";
+import { PageHeader } from "@/components/ui";
+import ActionForm from "@/components/ActionForm";
+import { configOrcamento } from "@/lib/orcamentos";
+import { faixasTexto } from "@/lib/orcamentos/config";
+import { listarContas } from "@/lib/email/contas";
+import { semMedidas } from "@/lib/produtos";
+import { cepOrigemPadrao } from "@/lib/frete";
+import { getSetting } from "@/lib/settings";
+import { getConfig } from "@/lib/integrations/store";
+import { salvarConfig } from "../actions";
+import ProdutosAgente from "./ProdutosAgente";
+
+export const dynamic = "force-dynamic";
+
+export default async function ConfigOrcamento() {
+  await requireModule("integracoes", "edit");
+  const c = await configOrcamento();
+  const P = schema.produtos;
+  const [produtos, contas, cep, ia] = await Promise.all([
+    db.select().from(P).where(and(eq(P.ativo, true), eq(P.loja, c.loja))).orderBy(asc(P.descricao)),
+    listarContas(true),
+    cepOrigemPadrao(c.loja),
+    getSetting("ia.provedor").then((p) => (p ? getConfig(p) : null)),
+  ]);
+  return (
+    <>
+      <PageHeader title="Agente de orçamento" subtitle="O que o agente pode orçar e como o orçamento sai para o cliente.">
+        <Link href="/crm/orcamentos" className="btn-outline">Voltar aos orçamentos</Link>
+      </PageHeader>
+      {!cep && <p className="card text-sm bg-[#FFF8E6]">Falta o CEP de onde saem as mercadorias (Fretes). Sem ele o frete não é calculado e o orçamento vai para aprovação.</p>}
+      {!ia && <p className="card text-sm bg-[#FFF8E6]">Nenhuma IA escolhida no WhatsApp. O agente funciona com regras simples, mas entende muito melhor com a IA ligada (WhatsApp › Configurações).</p>}
+      <section className="card">
+        <ActionForm action={salvarConfig} label="Salvar">
+          <label className="flex items-center gap-2 text-sm min-h-[44px] font-semibold">
+            <input type="checkbox" name="ligado" value="sim" defaultChecked={c.ligado} className="w-5 h-5 accent-[#E87722]" />
+            Ligar o agente de orçamento nos números do WhatsApp com IA ligada
+          </label>
+          <fieldset className="flex flex-col gap-1">
+            <legend className="label">Quando o orçamento fica pronto</legend>
+            <label className="flex items-start gap-2 text-sm min-h-[44px]"><input type="radio" name="modo" value="aprovar" defaultChecked={c.modo === "aprovar"} className="w-5 h-5 mt-0.5 accent-[#E87722]" />
+              <span><strong>O vendedor confere e envia.</strong> Recomendado no começo, até conferirem os preços e o frete.</span></label>
+            <label className="flex items-start gap-2 text-sm min-h-[44px]"><input type="radio" name="modo" value="automatico" defaultChecked={c.modo === "automatico"} className="w-5 h-5 mt-0.5 accent-[#E87722]" />
+              <span><strong>Envia sozinho</strong> quando está tudo certo. Vai para o vendedor só se faltar preço, estoque ou frete, ou passar do limite abaixo.</span></label>
+          </fieldset>
+          <div className="grid sm:grid-cols-3 gap-3">
+            <div><label htmlFor="loja" className="label">Loja (preços e estoque)</label>
+              <select id="loja" name="loja" defaultValue={c.loja} className="input"><option value="asfaltomulti">Asfalto Multi</option><option value="lojadoasfalto">Loja do Asfalto</option></select></div>
+            <div><label htmlFor="validadeDias" className="label">Validade (dias)</label><input id="validadeDias" name="validadeDias" defaultValue={c.validadeDias} inputMode="numeric" className="input" /></div>
+            <div><label htmlFor="limite" className="label">Acima de (R$) vai para aprovação</label><input id="limite" name="limite" defaultValue={c.limiteSemAprovacao || ""} inputMode="decimal" className="input" placeholder="0 = sem limite" /></div>
+          </div>
+          <h2 className="font-display font-bold text-lg mt-2">Produtos que o agente orça</h2>
+          <p className="text-sm text-graphite">O preço vem do cadastro (Omie) e o estoque também. Mudou o preço no Omie, o orçamento acompanha na próxima atualização.</p>
+          <ProdutosAgente
+            produtos={produtos.map((p) => ({ id: p.id, codigo: p.codigo, descricao: p.descricao, unidade: p.unidade, valorUnit: p.valorUnit, estoque: p.estoque, semMedidas: semMedidas(p) }))}
+            iniciais={c.produtos.map((p) => ({ produtoId: p.produtoId, rendimentoM2: p.rendimentoM2, faixas: faixasTexto(p.faixas) }))}
+          />
+          <h2 className="font-display font-bold text-lg mt-2">O que vai no orçamento</h2>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div><label htmlFor="pagamento" className="label">Condições de pagamento</label><textarea id="pagamento" name="pagamento" rows={2} defaultValue={c.pagamento} className="input h-auto py-2" /></div>
+            <div><label htmlFor="prazo" className="label">Prazo de entrega</label><textarea id="prazo" name="prazo" rows={2} defaultValue={c.prazo} className="input h-auto py-2" /></div>
+            <div><label htmlFor="retirada" className="label">Endereço para retirada <span className="font-normal text-graphite-muted">(vazio = só entrega)</span></label><textarea id="retirada" name="retirada" rows={2} defaultValue={c.retirada} className="input h-auto py-2" /></div>
+            <div><label htmlFor="observacoes" className="label">Observações (impostos, frete etc.)</label><textarea id="observacoes" name="observacoes" rows={2} defaultValue={c.observacoes} className="input h-auto py-2" /></div>
+          </div>
+          <div><label htmlFor="contaEmail" className="label">E-mail que envia o orçamento</label>
+            <select id="contaEmail" name="contaEmail" defaultValue={c.contaEmail ?? ""} className="input">
+              <option value="">Servidor de e-mail da loja (Integrações)</option>
+              {contas.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}
+            </select></div>
+        </ActionForm>
+      </section>
+      <section className="card text-sm text-graphite flex flex-col gap-1">
+        <h2 className="font-display font-bold text-lg text-graphite">Como o agente conversa</h2>
+        <p>Quando o cliente pede preço ou orçamento num número com IA ligada, o agente pergunta só o que falta, uma coisa por vez: produto, quantidade (ou área em m²), entrega ou retirada, CEP, nome com CPF/CNPJ e se quer por e-mail.</p>
+        <p>A IA só entende as respostas. Preço, desconto, estoque e frete são calculados pelo hub. Se o cliente pedir uma pessoa ou desconto especial, o agente passa para o vendedor e para de responder nessa conversa.</p>
+        <p>A automação &quot;Pedido de preço / orçamento&quot; fica de lado enquanto o agente estiver ligado.</p>
+      </section>
+    </>
+  );
+}

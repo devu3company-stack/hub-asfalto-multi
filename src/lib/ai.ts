@@ -133,3 +133,14 @@ export async function replyAsAgent(
   const handoff = text.includes(HANDOFF);
   return { text: text.replace(HANDOFF, "").trim(), handoff };
 }
+
+/**
+ * Pede à IA configurada um JSON (para extrair dados de uma conversa).
+ * Devolve null se a IA não estiver configurada ou a resposta não for JSON.
+ */
+export async function extrairJson<T = Record<string, unknown>>(provider: AiProvider, cfg: Config, system: string, texto: string): Promise<T | null> {
+  const r = await call(provider, cfg, system + "\n\nResponda SOMENTE com um objeto JSON válido, sem texto antes ou depois e sem ```.", [{ role: "user", content: texto }], 500);
+  const ini = r.indexOf("{"), fim = r.lastIndexOf("}");
+  if (ini < 0 || fim <= ini) return null;
+  try { return JSON.parse(r.slice(ini, fim + 1)) as T; } catch { return null; }
+}

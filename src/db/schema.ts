@@ -1,4 +1,4 @@
-import { boolean, doublePrecision, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { boolean, doublePrecision, index, integer, jsonb, pgEnum, pgTable, primaryKey, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 import { createId } from "@paralleldrive/cuid2";
 
@@ -766,3 +766,37 @@ export const producoes = pgTable("producoes", {
   criadoPor: text("criado_por").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index("producoes_data_idx").on(t.data)]);
+
+// ───────── Orçamentos feitos pelo agente comercial (WhatsApp e e-mail) ─────────
+
+export type DadosOrcamento = {
+  produtoId?: string | null; quantidade?: number | null; areaM2?: number | null;
+  entrega?: "entrega" | "retirada" | null; cep?: string | null; cidade?: string | null;
+  nome?: string | null; documento?: string | null; email?: string | null; semEmail?: boolean;
+  ultimaPergunta?: string | null; perguntas?: number;
+};
+export type ItemOrcamento = { produtoId: string; codigo: string | null; descricao: string; unidade: string | null; quantidade: number; valorUnit: number; descontoPct: number; total: number };
+
+export const orcamentos = pgTable("orcamentos", {
+  id: id(),
+  numero: serial("numero").notNull(),
+  loja: text("loja").notNull().default("asfaltomulti"),
+  status: text("status").notNull().default("coletando"), // coletando | aprovacao | enviado | aceito | recusado | descartado
+  canal: text("canal").notNull().default("whatsapp"), // whatsapp | email | manual
+  conexaoId: text("conexao_id"),
+  chat: text("chat"),
+  dados: jsonb("dados").$type<DadosOrcamento>().notNull().default({}),
+  itens: jsonb("itens").$type<ItemOrcamento[]>().notNull().default([]),
+  subtotal: doublePrecision("subtotal").notNull().default(0),
+  desconto: doublePrecision("desconto").notNull().default(0),
+  frete: doublePrecision("frete").notNull().default(0),
+  freteInfo: text("frete_info"),
+  total: doublePrecision("total").notNull().default(0),
+  pendencias: text("pendencias").array().notNull().default([]), // por que precisa de aprovação
+  pdf: text("pdf"), // arquivo em data/orcamentos
+  negociacaoId: text("negociacao_id"),
+  decididoPor: text("decidido_por").references(() => users.id, { onDelete: "set null" }),
+  enviadoEm: timestamp("enviado_em", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("orcamentos_numero_uq").on(t.numero), index("orcamentos_chat_idx").on(t.conexaoId, t.chat, t.status)]);
