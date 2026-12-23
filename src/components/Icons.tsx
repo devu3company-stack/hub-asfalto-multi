@@ -15,6 +15,9 @@ const P: Record<string, React.ReactNode> = {
   automacoes: (<><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></>),
   disparos: (<><path d="m22 2-7 20-4-9-9-4z" /><path d="M22 2 11 13" /></>),
   usuarios: (<><circle cx="9" cy="8" r="4" /><path d="M2 21a7 7 0 0 1 14 0" /><path d="M16 4a4 4 0 0 1 0 8M22 21a7 7 0 0 0-4-6.3" /></>),
+  ia: (<><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" /><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" /></>),
+  menu: (<><path d="M4 6h16M4 12h16M4 18h16" /></>),
+  fechar: (<><path d="M18 6 6 18M6 6l12 12" /></>),
   sair: (<><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="M16 17l5-5-5-5" /><path d="M21 12H9" /></>),
 };
 

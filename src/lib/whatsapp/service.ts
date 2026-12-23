@@ -6,6 +6,7 @@ import { getConfig } from "../integrations/store";
 import { getSetting } from "../settings";
 import { AI_PROVIDERS, replyAsAgent, type AiProvider } from "../ai";
 import { qrSend } from "./gateway";
+import { conhecimentoParaIA } from "@/lib/ia-treino";
 import { contextoIA } from "../ia-contexto";
 import { oficialSend } from "./oficial";
 import { enviarModelo, modeloAprovado, type EnvioModelo } from "./modelos-meta";
@@ -188,8 +189,8 @@ async function gerarResposta(conexaoId: string, chat: string, extra = "") {
   const history = await historico(conexaoId, chat);
   const instructions = await getSetting("ia.instrucoes");
   const ultimas = history.slice(-4).filter((h) => h.fromCustomer).map((h) => h.text).join("\n");
-  const contexto = await contextoIA(ultimas, chat).catch(() => "");
-  return replyAsAgent(provider, cfg, instructions + contexto + (extra ? `\n\n${extra}` : ""), history);
+  const [contexto, conhecimento] = await Promise.all([contextoIA(ultimas, chat).catch(() => ""), conhecimentoParaIA().catch(() => "")]);
+  return replyAsAgent(provider, cfg, instructions + conhecimento + contexto + (extra ? `\n\n${extra}` : ""), history);
 }
 
 /** Texto que a IA responderia, sem enviar (para o vendedor aprovar). */
@@ -219,4 +220,16 @@ async function replyWithAI(conexaoId: string, chat: string) {
   if (!answer?.text) return;
   await sendMessage(chat, answer.text, "ia", { conexao: conexaoId });
   if (answer.handoff) await setAiPaused(chat, true, conexaoId);
+}
+
+/** Tela "Treinamento da IA": responde uma pergunta de teste como se fosse um cliente, sem enviar nada. */
+export async function testarIA(pergunta: string, instrucoesRascunho?: string) {
+  const provider = (await getSetting("ia.provedor")) as AiProvider;
+  if (!AI_PROVIDERS.includes(provider)) return { erro: "Escolha a IA que responde em WhatsApp › Configurações." };
+  const cfg = await getConfig(provider);
+  if (!cfg) return { erro: "A IA escolhida ainda não foi conectada em Integrações." };
+  const instructions = instrucoesRascunho?.trim() || (await getSetting("ia.instrucoes"));
+  const [contexto, conhecimento] = await Promise.all([contextoIA(pergunta, "teste").catch(() => ""), conhecimentoParaIA().catch(() => "")]);
+  const r = await replyAsAgent(provider, cfg, instructions + conhecimento + contexto, [{ fromCustomer: true, text: pergunta }]);
+  return r ? { texto: r.text, passaria: r.handoff } : { erro: "A IA não respondeu." };
 }

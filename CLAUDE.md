@@ -132,6 +132,10 @@ Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
 - Teste local com WhatsApp, IA e frete falsos: `ORCAMENTO_ESPERA_MS` encurta a espera de 4 s que junta mensagens seguidas.
 - Falta: receber pedidos de orçamento pelo e-mail (depende da conta Gmail/Workspace) e follow-up automático do orçamento enviado.
 
+### Treinamento da IA (`/ia`, `src/lib/ia-treino.ts`)
+- Módulo próprio no menu (ADMIN e COMERCIAL editam; ATENDIMENTO e MARKETING veem). Instruções (`ia.instrucoes`, saíram de WhatsApp › Configurações), base de conhecimento (setting `ia.conhecimento`, JSON com assunto/texto/ativo, até 20 mil caracteres entram em toda resposta) e atalho para os Manuais.
+- "Testar a IA" (`testarIA` em service.ts) responde uma pergunta com tudo salvo, sem enviar nada.
+
 ### Fretes (`src/lib/frete/*`, `src/app/(app)/fretes`)
 - Motor próprio de cotação com as tabelas das transportadoras (sem Data Frete), mais o Melhor Envio opcional.
   - Peso taxado = maior entre peso real e peso cubado.
@@ -211,7 +215,8 @@ Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
   - As fotos sobem para `/app/data/email-imagens` e são servidas em `/api/email/img/<arquivo>` (rota pública).
 - Carrinho abandonado aceita minutos (mínimo 5), tanto no E-mail quanto nas Automações (`minutosCarrinho`).
 - **Várias contas de e-mail** (`email_contas`, tela E-mail › Contas de envio). Cada campanha e cada automação escolhe a conta; sem conta, usa o SMTP da loja em Integrações. A fila (`email_envios.conta_id`, `remetente_nome`) respeita os limites de cada conta.
-- Integrações (credenciais criptografadas com `ENCRYPTION_KEY`).
+- Integrações (credenciais criptografadas com `ENCRYPTION_KEY`): cartões por assunto em `/integracoes` (grupos em `integracoes/grupos.ts`); cada uma abre em `/integracoes/<id>`; nome/site/logo das lojas em `/integracoes/lojas`. O webhook da API oficial aceita a chave de mais apps (`appSecretsExtras`).
+- Menu: a barra lateral rola quando não cabe; no celular, 4 atalhos + "Menu" com todos os módulos.
 
 ## Pendências e ideias em aberto
 1. **Erro da Meta #10 ("Viewer cannot access the provided Paid Message Account")** ao enviar pela API oficial.

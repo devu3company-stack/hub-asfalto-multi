@@ -1,5 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { audit, requireModule } from "@/lib/auth";
 import { providerById } from "@/lib/integrations/providers";
 import { removeIntegration, saveConfig, setStatus } from "@/lib/integrations/store";
@@ -23,12 +24,12 @@ export async function saveAndTest(_prev: IntegrationState, form: FormData): Prom
   try {
     const msg = await TESTERS[baseProvider(id)](cfg);
     await setStatus(id, true);
-    revalidatePath("/integracoes");
+    revalidatePath("/integracoes", "layout");
     return { ok: true, message: msg };
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Falha no teste.";
     await setStatus(id, false, msg);
-    revalidatePath("/integracoes");
+    revalidatePath("/integracoes", "layout");
     return { ok: false, message: `Salvo, mas o teste falhou: ${msg}` };
   }
 }
@@ -38,7 +39,8 @@ export async function disconnect(form: FormData) {
   const id = String(form.get("provider"));
   await removeIntegration(id);
   await audit(user.id, "integracao.desconectar", id);
-  revalidatePath("/integracoes");
+  revalidatePath("/integracoes", "layout");
+  redirect("/integracoes");
 }
 
 export async function salvarLoja(_p: IntegrationState, form: FormData): Promise<{ ok: boolean; message: string }> {
@@ -51,6 +53,6 @@ export async function salvarLoja(_p: IntegrationState, form: FormData): Promise<
   await setSetting(`loja.${loja}.site`, site);
   await setSetting(`loja.${loja}.logo`, logo);
   await audit(user.id, "loja.salvar", loja);
-  revalidatePath("/integracoes");
+  revalidatePath("/integracoes", "layout");
   return { ok: true, message: "Loja salva." };
 }

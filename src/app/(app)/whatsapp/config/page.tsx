@@ -16,10 +16,10 @@ export const dynamic = "force-dynamic";
 
 export default async function ConfigWhatsApp() {
   await requireModule("integracoes", "edit");
-  const [conexoes, usuarios, sessoes, padrao, instrucoes, provedor, integ] = await Promise.all([
+  const [conexoes, usuarios, sessoes, padrao, provedor, integ] = await Promise.all([
     db.query.waConexoes.findMany({ orderBy: asc(schema.waConexoes.nome) }),
     db.query.users.findMany({ columns: { id: true, name: true }, orderBy: asc(schema.users.name) }),
-    qrSessoes(), conexaoPadrao(), getSetting("ia.instrucoes"), getSetting("ia.provedor"), listIntegrations(),
+    qrSessoes(), conexaoPadrao(), getSetting("ia.provedor"), listIntegrations(),
   ]);
   const [exp, nps, ultimo, teste, repassar] = await Promise.all([expediente(), npsConfig(), getSetting("whatsapp.oficial.ultimo"), getSetting("whatsapp.oficial.teste"), getSetting("whatsapp.oficial.repassar")]);
   const quando = (iso: string) => (iso ? new Date(iso).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "nunca");
@@ -118,11 +118,7 @@ export default async function ConfigWhatsApp() {
               {!ia && <p className="text-xs text-[#A0261C] mt-1">Esta IA ainda não foi configurada em Integrações.</p>}
             </div>
           </div>
-          <div>
-            <label htmlFor="instrucoes" className="label">Instruções do atendente</label>
-            <textarea id="instrucoes" name="instrucoes" rows={6} defaultValue={instrucoes} className="input h-auto py-3 text-sm" />
-            <p className="text-xs text-graphite-muted mt-1">Valem para todos os números com a IA ligada. Quando não souber, a IA passa a conversa para o atendente e para de responder ali.</p>
-          </div>
+          <p className="text-sm text-graphite">As instruções e o que a IA sabe sobre a empresa ficam em <Link href="/ia" className="text-brand-text font-semibold underline">Treinamento da IA</Link>, onde também dá para testar as respostas.</p>
           <div><button className="btn-primary">Salvar</button></div>
         </form>
       </section>

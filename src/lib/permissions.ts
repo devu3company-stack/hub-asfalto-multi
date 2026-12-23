@@ -16,6 +16,7 @@ export const MODULES = [
   { key: "email", label: "E-mail marketing", href: "/email" },
   { key: "manuais", label: "Manuais", href: "/manuais" },
   { key: "whatsapp", label: "WhatsApp", href: "/whatsapp" },
+  { key: "ia", label: "Treinamento da IA", href: "/ia" },
   { key: "integracoes", label: "Integrações", href: "/integracoes" },
   { key: "usuarios", label: "Usuários", href: "/usuarios" },
 ] as const;
@@ -36,34 +37,34 @@ export const ROLE_LABELS: Record<Role, string> = {
 export const PERMISSIONS = {
   ADMIN: {
     painel: "edit", crm: "edit", pedidos: "edit", estoque: "edit", compras: "edit", relatorios: "edit", financeiro: "edit", fretes: "edit", entregas: "edit", automacoes: "edit", disparos: "edit", email: "edit",
-    manuais: "edit", whatsapp: "edit", integracoes: "edit", usuarios: "edit",
+    manuais: "edit", whatsapp: "edit", ia: "edit", integracoes: "edit", usuarios: "edit",
   },
   FINANCEIRO: {
     painel: "view", crm: "view", pedidos: "view", estoque: "view", compras: "view", relatorios: "none", financeiro: "edit", fretes: "view", entregas: "view", automacoes: "none", disparos: "none", email: "none",
-    manuais: "view", whatsapp: "none", integracoes: "none", usuarios: "none",
+    manuais: "view", whatsapp: "none", ia: "none", integracoes: "none", usuarios: "none",
   },
   COMERCIAL: {
     painel: "view", crm: "edit", pedidos: "edit", estoque: "edit", compras: "view", relatorios: "view", financeiro: "none", fretes: "edit", entregas: "edit", automacoes: "edit", disparos: "none", email: "edit",
-    manuais: "view", whatsapp: "edit", integracoes: "none", usuarios: "none",
+    manuais: "view", whatsapp: "edit", ia: "edit", integracoes: "none", usuarios: "none",
   },
   ATENDIMENTO: {
     painel: "none", crm: "edit", pedidos: "view", estoque: "view", compras: "none", relatorios: "none", financeiro: "none", fretes: "edit", entregas: "view", automacoes: "view", disparos: "none", email: "none",
-    manuais: "view", whatsapp: "edit", integracoes: "none", usuarios: "none",
+    manuais: "view", whatsapp: "edit", ia: "view", integracoes: "none", usuarios: "none",
   },
   MARKETING: {
     painel: "view", crm: "view", pedidos: "none", estoque: "none", compras: "none", relatorios: "view", financeiro: "none", fretes: "none", entregas: "none", automacoes: "edit", disparos: "edit", email: "edit",
-    manuais: "view", whatsapp: "none", integracoes: "none", usuarios: "none",
+    manuais: "view", whatsapp: "none", ia: "view", integracoes: "none", usuarios: "none",
   },
   LOGISTICA: {
     painel: "none", crm: "none", pedidos: "view", estoque: "edit", compras: "edit", relatorios: "none", financeiro: "none", fretes: "edit", entregas: "edit", automacoes: "none", disparos: "none", email: "none",
-    manuais: "view", whatsapp: "edit", integracoes: "none", usuarios: "none",
+    manuais: "view", whatsapp: "edit", ia: "none", integracoes: "none", usuarios: "none",
   },
 } as Record<Role, Record<ModuleKey, Access>>;
 
 // Compras e estoque (ex.: quem recebe mercadoria, libera a entrada e cuida do estoque de asfalto)
 PERMISSIONS.COMPRAS = {
   painel: "view", crm: "none", pedidos: "view", estoque: "edit", compras: "edit", relatorios: "none", financeiro: "none", fretes: "view", entregas: "view", automacoes: "none",
-  disparos: "none", email: "none", manuais: "view", whatsapp: "edit", integracoes: "none", usuarios: "none",
+  disparos: "none", email: "none", manuais: "view", whatsapp: "edit", ia: "none", integracoes: "none", usuarios: "none",
 };
 
 export function can(role: Role, module: ModuleKey, need: Exclude<Access, "none"> = "view") {
