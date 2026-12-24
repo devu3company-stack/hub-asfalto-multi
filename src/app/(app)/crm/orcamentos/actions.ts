@@ -1,9 +1,10 @@
 "use server";
+import { sincronizarClientesOmie } from "@/lib/omie-clientes";
 import { revalidatePath } from "next/cache";
 import { audit, requireModule } from "@/lib/auth";
 import type { FormMsg } from "@/components/ActionForm";
 import { configOrcamento, descartarOrcamento, enviarOrcamento, marcarResultado, montarOrcamento, salvarConfigOrcamento } from "@/lib/orcamentos";
-import { lerFaixas, type ProdutoOrcamento } from "@/lib/orcamentos/config";
+import { lerFaixas, lerRegras, type ProdutoOrcamento } from "@/lib/orcamentos/config";
 
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const num = (f: FormData, k: string) => { const n = Number(txt(f, k).replace(/\./g, "").replace(",", ".")); return Number.isFinite(n) ? n : 0; };
@@ -27,6 +28,13 @@ export async function salvarConfig(_p: FormMsg, f: FormData): Promise<FormMsg> {
     prazo: txt(f, "prazo"), pagamento: txt(f, "pagamento"), observacoes: txt(f, "observacoes"), retirada: txt(f, "retirada"),
     limiteSemAprovacao: Math.max(0, num(f, "limite")),
     contaEmail: txt(f, "contaEmail") || null,
+    clientes: {
+      usar: f.get("cli_usar") === "sim",
+      descontoPct: Math.min(99, Math.max(0, num(f, "cli_desconto"))),
+      regras: lerRegras(txt(f, "cli_regras")),
+      vendedorDoCliente: f.get("cli_vendedor") === "sim",
+      checarAtraso: f.get("cli_atraso") === "sim",
+    },
   });
   await audit(u.id, "orcamento.config", ligado ? "ligado" : "desligado");
   revalidatePath("/crm/orcamentos");
@@ -64,4 +72,17 @@ export async function decidir(f: FormData) {
   else if (acao === "aceito" || acao === "recusado") await marcarResultado(id, acao, u.id);
   await audit(u.id, `orcamento.${acao}`, id);
   revalidatePath("/crm/orcamentos");
+}
+
+export async function atualizarClientesOmie(): Promise<FormMsg> {
+  const u = await requireModule("integracoes", "edit");
+  const c = await configOrcamento();
+  try {
+    const r = await sincronizarClientesOmie(c.loja === "lojadoasfalto" ? "lojadoasfalto" : "asfaltomulti");
+    await audit(u.id, "orcamento.clientes_omie", String(r.total));
+    revalidatePath("/crm/orcamentos/config");
+    return { ok: true, message: `${r.total} clientes copiados do Omie.` };
+  } catch (e) {
+    return { ok: false, message: `Omie: ${e instanceof Error ? e.message : "não foi possível ler os clientes."}` };
+  }
 }

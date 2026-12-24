@@ -3,6 +3,10 @@
 export type FaixaDesconto = { min: number; descontoPct: number };
 export type ProdutoOrcamento = { produtoId: string; rendimentoM2: number; faixas: FaixaDesconto[] };
 
+/** Condição para quem já é cliente no Omie: por etiqueta (tag) do cliente, desconto e/ou tabela de preço do Omie. */
+export type RegraCliente = { tag: string; descontoPct: number; tabela: string | null };
+export type ClientesOrcamento = { usar: boolean; descontoPct: number; regras: RegraCliente[]; vendedorDoCliente: boolean; checarAtraso: boolean };
+
 export type ConfigOrcamento = {
   ligado: boolean;
   /** aprovar: o vendedor confere e envia; automatico: sai sozinho quando não há pendência. */
@@ -16,6 +20,7 @@ export type ConfigOrcamento = {
   retirada: string; // endereço para retirada (vazio = só entrega)
   limiteSemAprovacao: number; // total acima disso vai para aprovação (0 = sem limite)
   contaEmail: string | null; // conta de envio do e-mail (vazio = SMTP da loja)
+  clientes: ClientesOrcamento;
 };
 
 export const CONFIG_PADRAO: ConfigOrcamento = {
@@ -30,12 +35,13 @@ export const CONFIG_PADRAO: ConfigOrcamento = {
   retirada: "",
   limiteSemAprovacao: 0,
   contaEmail: null,
+  clientes: { usar: true, descontoPct: 0, regras: [], vendedorDoCliente: true, checarAtraso: true },
 };
 
 export function lerConfig(json: string | null | undefined): ConfigOrcamento {
   try {
     const c = JSON.parse(json || "{}") as Partial<ConfigOrcamento>;
-    return { ...CONFIG_PADRAO, ...c, produtos: Array.isArray(c.produtos) ? c.produtos : [] };
+    return { ...CONFIG_PADRAO, ...c, produtos: Array.isArray(c.produtos) ? c.produtos : [], clientes: { ...CONFIG_PADRAO.clientes, ...(c.clientes ?? {}), regras: Array.isArray(c.clientes?.regras) ? c.clientes.regras : [] } };
   } catch {
     return { ...CONFIG_PADRAO };
   }
@@ -65,3 +71,15 @@ export const STATUS_ORCAMENTO: Record<string, string> = {
 };
 
 export const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+
+/** "Revenda:5, Construtora:3:12345" → etiqueta : desconto % : código da tabela de preço do Omie (opcional). */
+export function lerRegras(txt: string): RegraCliente[] {
+  return txt.split(/[,;\n]/).map((p) => p.trim()).filter(Boolean).map((p) => {
+    const [tag, d, t] = p.split(":").map((x) => (x ?? "").trim());
+    return { tag, descontoPct: Math.min(99, Math.max(0, Number((d ?? "").replace(",", ".")) || 0)), tabela: t && /^\d+$/.test(t) ? t : null };
+  }).filter((r) => r.tag && (r.descontoPct > 0 || r.tabela));
+}
+export const regrasTexto = (r: RegraCliente[]) => r.map((x) => [x.tag, x.descontoPct || 0, ...(x.tabela ? [x.tabela] : [])].join(":")).join(", ");
+
+/** A regra que vale para o cliente: a primeira cuja etiqueta ele tem. */
+export const regraDoCliente = (regras: RegraCliente[], tags: string[]) => regras.find((r) => tags.some((t) => t.toLowerCase() === r.tag.toLowerCase())) ?? null;

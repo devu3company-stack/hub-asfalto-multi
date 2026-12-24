@@ -141,6 +141,13 @@
       "when": 1797988430192,
       "tag": "0019_orcamentos",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798070585840,
+      "tag": "0020_omie_clientes",
+      "breakpoints": true
     }
   ]
 }

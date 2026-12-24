@@ -13,7 +13,8 @@ import { semMedidas, volumes } from "../produtos";
 import { emailValido } from "../email/contatos";
 import { enviarEmailDireto, marcaDa } from "../email/envio";
 import { lojaValida } from "../lojas";
-import { brl, descontoPorQuantidade, lerConfig, type ConfigOrcamento } from "./config";
+import { brl, descontoPorQuantidade, lerConfig, regraDoCliente, type ConfigOrcamento } from "./config";
+import { acharClienteOmie, precoNaTabela, titulosEmAtraso, usuarioDoVendedor } from "../omie-clientes";
 import { gerarPdf, numeroFormatado } from "./pdf";
 
 /*
@@ -160,8 +161,9 @@ async function extrair(cfg: ConfigOrcamento, dados: DadosOrcamento, lista: Await
 function proximaPergunta(cfg: ConfigOrcamento, d: DadosOrcamento, rendimento: number) {
   if (!d.produtoId) return "produto";
   if (!d.quantidade && !(d.areaM2 && rendimento)) return "quantidade";
-  if (!d.entrega) return cfg.retirada ? "entrega" : null;
-  if (d.entrega === "entrega" && !d.cep) return "cep";
+  if (!d.entrega && cfg.retirada) return "entrega";
+  // Sem endereço de retirada é sempre entrega: o CEP é obrigatório para o frete.
+  if ((d.entrega ?? "entrega") === "entrega" && !d.cep) return "cep";
   if (!d.nome) return "nome";
   if (!d.email && !d.semEmail) return "email";
   return null;
@@ -185,13 +187,33 @@ function textoPergunta(qual: string, lista: Awaited<ReturnType<typeof produtosDo
 
 const emAndamento = new Set<string>();
 
+/**
+ * Já é cliente? Procura no Omie pelo CPF/CNPJ, e-mail ou telefone (só quando algum desses muda) e,
+ * se achar, completa os dados para o agente não perguntar de novo.
+ */
+async function verCliente(cfg: ConfigOrcamento, loja: string, dados: DadosOrcamento, telefone: string | null) {
+  if (!cfg.clientes.usar) return;
+  const chave = [soDig(dados.documento), dados.email ?? "", soDig(telefone)].join("|");
+  if (dados.buscaOmie === chave || (dados.clienteOmie && dados.buscaOmie)) return;
+  dados.buscaOmie = chave;
+  const c = await acharClienteOmie(lojaValida(loja), { documento: dados.documento, email: dados.email, telefone }).catch((e) => { console.error("orçamento/Omie:", e instanceof Error ? e.message : e); return null; });
+  if (!c) return;
+  dados.clienteOmie = { codigo: c.codigo, nome: c.nome, tags: c.tags, vendedorEmail: c.vendedorEmail };
+  if (!dados.nome) dados.nome = c.nome;
+  if (!dados.documento && c.documento) dados.documento = c.documento;
+  if (!dados.email && !dados.semEmail && c.email) dados.email = c.email;
+  if (!dados.cidade && c.cidade) dados.cidade = c.cidade;
+}
+
 /** Continua a coleta do orçamento depois de uma mensagem do cliente. */
 export async function continuarOrcamento(id: string, extra: { vendedorId?: string | null } = {}) {
   if (emAndamento.has(id)) return;
   emAndamento.add(id);
   try {
     // Junta mensagens que o cliente manda em sequência.
-    await new Promise((r) => setTimeout(r, Number(process.env.ORCAMENTO_ESPERA_MS ?? 4000)));
+    const { tempoResposta } = await import("../ia-treino");
+    const ms = process.env.ORCAMENTO_ESPERA_MS ? Number(process.env.ORCAMENTO_ESPERA_MS) : (await tempoResposta()).esperaSeg * 1000;
+    await new Promise((r) => setTimeout(r, ms));
     const o = await db.query.orcamentos.findFirst({ where: eq(O.id, id) });
     if (!o || o.status !== "coletando" || !o.chat || !o.conexaoId) return;
     const { sendMessage, setAiPaused } = await import("../whatsapp/service");
@@ -206,6 +228,7 @@ export async function continuarOrcamento(id: string, extra: { vendedorId?: strin
     const { novo, querHumano, desistiu } = await extrair(cfg, o.dados, lista, msgs);
     const dados: DadosOrcamento = { ...o.dados };
     for (const [k, v] of Object.entries(novo)) if (v !== undefined && v !== null) (dados as Record<string, unknown>)[k] = v;
+    await verCliente(cfg, o.loja, dados, o.chat);
     const enviar = (t: string) => sendMessage(o.chat!, t, "ia", { conexao: o.conexaoId });
 
     if (desistiu) {
@@ -224,7 +247,9 @@ export async function continuarOrcamento(id: string, extra: { vendedorId?: strin
     const rend = item?.c.rendimentoM2 ?? 0;
     const qual = proximaPergunta(cfg, dados, rend);
     if (qual) {
-      const intro = (dados.perguntas ?? 0) === 0 ? "Oi! Vou montar seu orçamento agora mesmo. " : "";
+      const intro = (dados.perguntas ?? 0) > 0 ? "" : dados.clienteOmie
+        ? `Oi, ${(dados.nome ?? "").split(" ")[0]}! Que bom falar com você de novo. Vou montar seu orçamento agora mesmo. `
+        : "Oi! Vou montar seu orçamento agora mesmo. ";
       dados.ultimaPergunta = qual;
       dados.perguntas = (dados.perguntas ?? 0) + 1;
       await db.update(O).set({ dados, updatedAt: new Date() }).where(eq(O.id, id));
@@ -275,6 +300,7 @@ export async function continuarOrcamentoEmail(id: string, perguntar: boolean) {
     const t = emails.filter((e) => e.deCliente).map((e) => e.texto).join("\n").match(TEL_RE)?.[0];
     if (t) dados.telefone = soDig(t).replace(/^55(?=\d{10,11}$)/, "");
   }
+  await verCliente(cfg, o.loja, dados, dados.telefone ?? null);
   if (desistiu) { await db.update(O).set({ status: "descartado", dados, updatedAt: new Date() }).where(eq(O.id, id)); return; }
   if (querHumano) return paraVendedor("O cliente pediu atendimento de uma pessoa ou condição especial", dados);
 
@@ -320,11 +346,24 @@ export async function montarOrcamento(id: string, extra: { vendedorId?: string |
   const pend: string[] = [];
   const qtd = d.quantidade ?? (d.areaM2 && pc?.rendimentoM2 ? Math.ceil(d.areaM2 / pc.rendimentoM2) : 0);
   if (!qtd) pend.push("Quantidade não informada");
-  if (!p.valorUnit) pend.push("Produto sem preço no cadastro (Omie)");
-  const pct = descontoPorQuantidade(pc?.faixas ?? [], qtd);
-  const bruto = Math.round(qtd * p.valorUnit * 100) / 100;
+  if (!p.valorUnit && !(cfg.clientes.usar && d.clienteOmie && regraDoCliente(cfg.clientes.regras, d.clienteOmie.tags)?.tabela)) pend.push("Produto sem preço no cadastro (Omie)");
+  // Quem já é cliente no Omie: condição pela etiqueta (desconto e/ou tabela de preço) e títulos em atraso.
+  const cli = cfg.clientes.usar ? d.clienteOmie : null;
+  const regra = cli ? regraDoCliente(cfg.clientes.regras, cli.tags) : null;
+  let valorUnit = p.valorUnit;
+  if (regra?.tabela) {
+    const preco = await precoNaTabela(lojaValida(o.loja), regra.tabela, p.omieId).catch(() => null);
+    if (preco) valorUnit = preco;
+    else pend.push(`Não achei o preço na tabela ${regra.tabela} do Omie (cliente com a etiqueta ${regra.tag})`);
+  }
+  if (cli && cfg.clientes.checarAtraso) {
+    const t = await titulosEmAtraso(lojaValida(o.loja), cli.codigo);
+    if (t?.quantidade) pend.push(`Cliente com ${t.quantidade} título(s) em atraso no Omie (${brl(t.total)})`);
+  }
+  const pct = Math.max(descontoPorQuantidade(pc?.faixas ?? [], qtd), cli ? (regra ? regra.descontoPct : cfg.clientes.descontoPct) : 0);
+  const bruto = Math.round(qtd * valorUnit * 100) / 100;
   const desconto = Math.round(bruto * pct) / 100;
-  const itens: ItemOrcamento[] = [{ produtoId: p.id, codigo: p.codigo, descricao: p.descricao, unidade: p.unidade, quantidade: qtd, valorUnit: p.valorUnit, descontoPct: pct, total: Math.round((bruto - desconto) * 100) / 100 }];
+  const itens: ItemOrcamento[] = [{ produtoId: p.id, codigo: p.codigo, descricao: p.descricao, unidade: p.unidade, quantidade: qtd, valorUnit, descontoPct: pct, total: Math.round((bruto - desconto) * 100) / 100 }];
   if (p.estoque !== null && p.estoque < qtd) pend.push(`Estoque insuficiente: ${p.estoque} disponíveis no Omie`);
 
   let frete = 0, freteInfo: string | null = null;
@@ -350,10 +389,13 @@ export async function montarOrcamento(id: string, extra: { vendedorId?: string |
   const arquivo = `orcamento-${numeroFormatado(o.numero)}-${o.id.slice(0, 6)}.pdf`;
   await writeFile(path.join(pasta(), arquivo), pdf);
 
-  const negociacaoId = await negociacaoDoOrcamento({ ...o, dados: d }, total, extra.vendedorId ?? null).catch((e) => { console.error("orçamento/CRM:", e); return o.negociacaoId; });
+  // O vendedor que já atende o cliente no Omie fica como responsável (se tiver usuário no hub com o mesmo e-mail).
+  const carteira = cli && cfg.clientes.vendedorDoCliente ? await usuarioDoVendedor(cli.vendedorEmail) : null;
+  const negociacaoId = await negociacaoDoOrcamento({ ...o, dados: d }, total, carteira?.id ?? extra.vendedorId ?? null).catch((e) => { console.error("orçamento/CRM:", e); return o.negociacaoId; });
   await db.update(O).set({ itens, subtotal: bruto, desconto, frete, freteInfo, total, pendencias: pend, pdf: arquivo, negociacaoId, status: pend.length ? "aprovacao" : o.status, updatedAt: new Date() }).where(eq(O.id, id));
 
   if (!pend.length) return enviarOrcamento(id, null);
+  if (negociacaoId && cli && !o.negociacaoId) await registrar(negociacaoId, null, "nota", `Já é cliente no Omie: ${cli.nome} (código ${cli.codigo})${cli.tags.length ? `, etiquetas ${cli.tags.join(", ")}` : ""}${carteira ? `. Vendedor da carteira: ${carteira.name}` : ""}.`);
   if (negociacaoId) await registrar(negociacaoId, null, "nota", `Orçamento nº ${numeroFormatado(o.numero)} (${brl(total)}) aguardando aprovação: ${pend.join("; ")}.`);
   if (o.canal === "email" && o.status === "coletando" && d.email) {
     const { responderCliente } = await import("./email");
@@ -444,6 +486,7 @@ async function negociacaoDoOrcamento(o: typeof schema.orcamentos.$inferSelect, t
   } else {
     await db.update(N).set({
       valor: total, updatedAt: new Date(),
+      ...(vendedorId ? { responsavelId: sql`coalesce(${N.responsavelId}, ${vendedorId})` } : {}),
       ...(d.documento ? { documento: sql`coalesce(${N.documento}, ${d.documento})` } : {}),
       ...(d.email ? { email: sql`coalesce(${N.email}, ${d.email})` } : {}),
       ...(d.nome ? { contato: sql`coalesce(${N.contato}, ${d.nome})` } : {}),

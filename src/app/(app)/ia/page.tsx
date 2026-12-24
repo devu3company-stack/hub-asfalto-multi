@@ -5,10 +5,10 @@ import { can } from "@/lib/permissions";
 import { db, schema } from "@/lib/db";
 import { getSetting } from "@/lib/settings";
 import { AI_LABELS, type AiProvider } from "@/lib/ai";
-import { LIMITE_CONHECIMENTO, listarConhecimento } from "@/lib/ia-treino";
+import { LIMITE_CONHECIMENTO, listarConhecimento, tempoResposta } from "@/lib/ia-treino";
 import { PageHeader, Badge } from "@/components/ui";
 import ActionForm from "@/components/ActionForm";
-import { excluirConhecimento, moverConhecimento, salvarConhecimento, salvarInstrucoes } from "./actions";
+import { excluirConhecimento, moverConhecimento, salvarConhecimento, salvarInstrucoes, salvarTempo } from "./actions";
 import Testar from "./Testar";
 
 export const dynamic = "force-dynamic";
@@ -18,9 +18,10 @@ const SUGESTOES = ["Formas de pagamento", "Área e prazo de entrega", "Como apli
 export default async function TreinamentoIA() {
   const user = await requireModule("ia");
   const editor = can(user.role, "ia", "edit");
-  const [instrucoes, provedor, itens, [pdfs]] = await Promise.all([
+  const [instrucoes, provedor, itens, [pdfs], tempo] = await Promise.all([
     getSetting("ia.instrucoes"), getSetting("ia.provedor"), listarConhecimento(),
     db.select({ n: count() }).from(schema.manuais).where(eq(schema.manuais.usarNaIA, true)),
+    tempoResposta(),
   ]);
   const usado = itens.filter((x) => x.ativo).reduce((s, x) => s + x.titulo.length + x.texto.length + 8, 0);
   const pct = Math.min(100, Math.round((usado / LIMITE_CONHECIMENTO) * 100));
@@ -64,6 +65,28 @@ export default async function TreinamentoIA() {
             <textarea id="instrucoes" name="instrucoes" rows={8} defaultValue={instrucoes} maxLength={6000} className="input h-auto py-3 text-sm" />
           </ActionForm>
         ) : <p className="text-sm whitespace-pre-wrap rounded-xl bg-[#F8F7F6] p-3">{instrucoes}</p>}
+      </section>
+
+      <section id="tempo" className="card flex flex-col gap-3 scroll-mt-20">
+        <h2 className="font-display font-bold text-lg">Tempo de resposta</h2>
+        <p className="text-sm text-graphite">A IA espera o cliente terminar de escrever antes de responder e leva um tempo de &quot;digitação&quot; proporcional ao tamanho da resposta. Se o cliente mandar outra mensagem nesse meio tempo, ela espera de novo e responde tudo junto. Vale também para o agente de orçamento.</p>
+        {editor ? (
+          <ActionForm action={salvarTempo} label="Salvar tempo de resposta" className="grid sm:grid-cols-3 gap-3 items-end">
+            <div>
+              <label htmlFor="esperaSeg" className="label">Esperar antes de responder (segundos)</label>
+              <input id="esperaSeg" name="esperaSeg" type="number" min={2} max={300} step={1} defaultValue={tempo.esperaSeg} className="input" />
+            </div>
+            <div>
+              <label htmlFor="maxDigitarSeg" className="label">Digitação: no máximo (segundos)</label>
+              <input id="maxDigitarSeg" name="maxDigitarSeg" type="number" min={0} max={120} step={1} defaultValue={tempo.maxDigitarSeg} className="input" />
+            </div>
+            <label className="flex items-center gap-2 text-sm min-h-[44px]">
+              <input type="checkbox" name="digitar" value="1" defaultChecked={tempo.digitar} className="w-5 h-5 accent-[#E87722]" />
+              Simular o tempo de digitação
+            </label>
+          </ActionForm>
+        ) : <p className="text-sm">Espera {tempo.esperaSeg} s antes de responder{tempo.digitar ? ` e até ${tempo.maxDigitarSeg} s de digitação` : ""}.</p>}
+        <p className="text-xs text-graphite-muted">Exemplo com o que está salvo: uma resposta de 300 letras sai em cerca de {tempo.esperaSeg + (tempo.digitar ? Math.min(tempo.maxDigitarSeg, 50) : 0)} segundos.</p>
       </section>
 
       <section id="conhecimento" className="card flex flex-col gap-4 scroll-mt-20">

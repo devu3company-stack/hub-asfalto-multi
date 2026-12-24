@@ -13,7 +13,7 @@ Junta ERP Omie, Shopify, WhatsApp, CRM, fretes, entregas, e-mail marketing, auto
 
 ## Stack
 - Next.js 14 (App Router, `output: standalone`), Server Actions com `useFormState`, Tailwind
-- Drizzle ORM + postgres-js; migrações em `drizzle/` (0000–0019), rodadas por `scripts/migrate.ts`
+- Drizzle ORM + postgres-js; migrações em `drizzle/` (0000–0020), rodadas por `scripts/migrate.ts`
 - Gateway do WhatsApp em `whatsapp-gateway/index.mjs` (Baileys 7.3), container separado. Com o 6.7.x as mensagens recebidas paravam de chegar ("Bad MAC" nos contatos `@lid`): no 7 o número real vem em `key.remoteJidAlt`, no evento `lid-mapping.update` e em `signalRepository.lidMapping.getPNForLID`.
 - Docker Compose: `docker-compose.yml` + `docker-compose.caddy.yml` (Caddy faz o HTTPS). Projeto compose: `hub-asfalto`
 - `src/instrumentation.ts` liga dois workers: e-mail + automações (a cada 60 s) e disparos (a cada 5 s)
@@ -131,6 +131,9 @@ Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
 - Cliente pede uma pessoa ou desconto especial → passa para o vendedor e pausa a IA na conversa. Config no setting `orcamento.config` (tela Configurar agente, só admin). PDFs em `/app/data/orcamentos`, servidos em `/api/orcamentos/<id>/pdf` (só quem tem CRM).
 - Teste local com WhatsApp, IA e frete falsos: `ORCAMENTO_ESPERA_MS` encurta a espera de 4 s que junta mensagens seguidas.
 - **Pedidos por e-mail** (`orcamentos/email.ts`): integração "E-mail de cotações (Gmail)" por loja (`gmail_cotacoes@<loja>`, IMAP/SMTP do Gmail com senha de app). O worker lê a cada 2 min só os e-mails novos (UID guardado em `cotacoes.email.<loja>`; não marca como lido), ignora automáticos/listas, a IA decide se é cotação, e `continuarOrcamentoEmail` pede tudo o que falta de uma vez (até 2 vezes) respondendo na mesma conversa (`In-Reply-To`). Depois vai para aprovação e o PDF sai pela mesma caixa. A troca fica em `orcamentos.dados.emails`. Com `responder = não`, todo pedido vai direto para o vendedor.
+- **Já é cliente?** (`src/lib/omie-clientes.ts`, tabela `omie_clientes`, migração 0020): cópia dos clientes do Omie a cada 6 h (worker) ou no botão em Configurar agente; acha pelo CPF/CNPJ, e-mail ou telefone (com e sem o 9). Achou: usa nome/documento/e-mail do cadastro (não pergunta de novo), cumprimenta pelo nome, condição por etiqueta (`clientes.regras`: `etiqueta:desconto[:tabela de preço]`, vale o maior desconto), vendedor da carteira (Omie `recomendacoes.codigo_vendedor` → e-mail → usuário do hub) como responsável, e títulos em atraso (`ListarContasReceber` `filtrar_cliente` + `ATRASADO`) viram pendência. **A leitura da tabela de preço (`ListarTabelaItens`) procura `nCodProd` + valor sem depender do nome exato do campo: conferir no primeiro teste real.**
+- Sem endereço de retirada o agente trata como entrega e pergunta o CEP (antes pulava).
+- Tempo de resposta (`ia.tempo`, tela Treinamento da IA): espera antes de responder (padrão 15 s, junta mensagens e só a última responde) + "digitação" de ~6 caracteres/s até o máximo. Vale também para o agente de orçamento.
 - Falta: follow-up automático do orçamento enviado.
 
 ### Treinamento da IA (`/ia`, `src/lib/ia-treino.ts`)

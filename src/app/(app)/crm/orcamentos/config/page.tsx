@@ -5,13 +5,15 @@ import { db, schema } from "@/lib/db";
 import { PageHeader } from "@/components/ui";
 import ActionForm from "@/components/ActionForm";
 import { configOrcamento } from "@/lib/orcamentos";
-import { faixasTexto } from "@/lib/orcamentos/config";
+import { faixasTexto, regrasTexto } from "@/lib/orcamentos/config";
+import { estadoSincronizacao } from "@/lib/omie-clientes";
+import { nomeLoja } from "@/lib/lojas";
 import { listarContas } from "@/lib/email/contas";
 import { semMedidas } from "@/lib/produtos";
 import { cepOrigemPadrao } from "@/lib/frete";
 import { getSetting } from "@/lib/settings";
 import { getConfig } from "@/lib/integrations/store";
-import { salvarConfig } from "../actions";
+import { atualizarClientesOmie, salvarConfig } from "../actions";
 import ProdutosAgente from "./ProdutosAgente";
 
 export const dynamic = "force-dynamic";
@@ -20,11 +22,12 @@ export default async function ConfigOrcamento() {
   await requireModule("integracoes", "edit");
   const c = await configOrcamento();
   const P = schema.produtos;
-  const [produtos, contas, cep, ia] = await Promise.all([
+  const [produtos, contas, cep, ia, sinc] = await Promise.all([
     db.select().from(P).where(and(eq(P.ativo, true), eq(P.loja, c.loja))).orderBy(asc(P.descricao)),
     listarContas(true),
     cepOrigemPadrao(c.loja),
     getSetting("ia.provedor").then((p) => (p ? getConfig(p) : null)),
+    estadoSincronizacao(c.loja),
   ]);
   return (
     <>
@@ -58,6 +61,19 @@ export default async function ConfigOrcamento() {
             produtos={produtos.map((p) => ({ id: p.id, codigo: p.codigo, descricao: p.descricao, unidade: p.unidade, valorUnit: p.valorUnit, estoque: p.estoque, semMedidas: semMedidas(p) }))}
             iniciais={c.produtos.map((p) => ({ produtoId: p.produtoId, rendimentoM2: p.rendimentoM2, faixas: faixasTexto(p.faixas) }))}
           />
+          <h2 className="font-display font-bold text-lg mt-2">Quem já é cliente no Omie</h2>
+          <p className="text-sm text-graphite">O agente procura a pessoa no cadastro de clientes do Omie pelo telefone do WhatsApp, pelo e-mail ou pelo CPF/CNPJ. Se achar, usa os dados do cadastro e não pergunta de novo.</p>
+          <label className="flex items-center gap-2 text-sm min-h-[44px]"><input type="checkbox" name="cli_usar" value="sim" defaultChecked={c.clientes.usar} className="w-5 h-5 accent-[#E87722]" />Procurar no Omie se já é cliente</label>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div><label htmlFor="cli_desconto" className="label">Desconto para quem já é cliente (%)</label>
+              <input id="cli_desconto" name="cli_desconto" defaultValue={c.clientes.descontoPct || ""} inputMode="decimal" className="input" placeholder="0 = sem desconto" />
+              <p className="text-xs text-graphite-muted mt-1">Vale quando o cliente não tem nenhuma etiqueta das regras ao lado. Se o desconto por quantidade for maior, vale o maior.</p></div>
+            <div><label htmlFor="cli_regras" className="label">Condição por etiqueta do cliente no Omie</label>
+              <input id="cli_regras" name="cli_regras" defaultValue={regrasTexto(c.clientes.regras)} className="input" placeholder="Revenda:5, Construtora:3:123456" />
+              <p className="text-xs text-graphite-muted mt-1">etiqueta:desconto % e, se quiser, :código da tabela de preço do Omie. Ex.: &quot;Revenda:0:123456&quot; usa só a tabela.</p></div>
+          </div>
+          <label className="flex items-center gap-2 text-sm min-h-[44px]"><input type="checkbox" name="cli_vendedor" value="sim" defaultChecked={c.clientes.vendedorDoCliente} className="w-5 h-5 accent-[#E87722]" />Passar o orçamento para o vendedor do cliente no Omie (precisa ter usuário no hub com o mesmo e-mail)</label>
+          <label className="flex items-center gap-2 text-sm min-h-[44px]"><input type="checkbox" name="cli_atraso" value="sim" defaultChecked={c.clientes.checarAtraso} className="w-5 h-5 accent-[#E87722]" />Conferir títulos em atraso: se tiver, o orçamento vai para aprovação com o aviso</label>
           <h2 className="font-display font-bold text-lg mt-2">O que vai no orçamento</h2>
           <div className="grid sm:grid-cols-2 gap-3">
             <div><label htmlFor="pagamento" className="label">Condições de pagamento</label><textarea id="pagamento" name="pagamento" rows={2} defaultValue={c.pagamento} className="input h-auto py-2" /></div>
@@ -71,6 +87,14 @@ export default async function ConfigOrcamento() {
               {contas.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}
             </select></div>
         </ActionForm>
+      </section>
+      <section className="card flex flex-col gap-2">
+        <h2 className="font-display font-bold text-lg">Cópia dos clientes do Omie</h2>
+        <p className="text-sm text-graphite">
+          {sinc.em ? `${sinc.total ?? 0} clientes do Omie da ${nomeLoja(sinc.destino)}, atualizados em ${new Date(sinc.em).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}.` : `Ainda não copiados do Omie da ${nomeLoja(sinc.destino)}.`}
+          {" "}O hub atualiza sozinho a cada 6 horas.
+        </p>
+        <ActionForm action={atualizarClientesOmie} label="Atualizar agora"><input type="hidden" name="x" value="1" /></ActionForm>
       </section>
       <section className="card text-sm text-graphite flex flex-col gap-1">
         <h2 className="font-display font-bold text-lg text-graphite">Como o agente conversa</h2>

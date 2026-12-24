@@ -776,6 +776,10 @@ export type DadosOrcamento = {
   ultimaPergunta?: string | null; perguntas?: number;
   /** Pedido que chegou por e-mail: telefone lido no texto e a troca de e-mails (para ler as respostas e responder na mesma conversa). */
   telefone?: string | null;
+  /** Já é cliente no Omie (achado pelo telefone, e-mail ou CPF/CNPJ). */
+  clienteOmie?: { codigo: string; nome: string; tags: string[]; vendedorEmail: string | null } | null;
+  /** Já procurou no Omie com estes dados (para não procurar de novo a cada mensagem). */
+  buscaOmie?: string | null;
   emails?: { deCliente: boolean; texto: string; assunto: string; messageId: string | null; em: string }[];
 };
 export type ItemOrcamento = { produtoId: string; codigo: string | null; descricao: string; unidade: string | null; quantidade: number; valorUnit: number; descontoPct: number; total: number };
@@ -803,3 +807,25 @@ export const orcamentos = pgTable("orcamentos", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex("orcamentos_numero_uq").on(t.numero), index("orcamentos_chat_idx").on(t.conexaoId, t.chat, t.status)]);
+
+/** Cópia dos clientes do Omie (atualizada a cada 6 h) para o agente saber se quem pede orçamento já é cliente. */
+export const omieClientes = pgTable("omie_clientes", {
+  id: text("id").primaryKey(), // `${loja}:${codigo}`
+  loja: text("loja").notNull(), // de qual Omie veio
+  codigo: text("codigo").notNull(), // codigo_cliente_omie
+  documento: text("documento"), // CPF/CNPJ só dígitos
+  nome: text("nome").notNull(),
+  email: text("email"),
+  telefones: text("telefones").array().notNull().default([]), // DDD + número, só dígitos (com e sem o 9)
+  cep: text("cep"),
+  cidade: text("cidade"),
+  uf: text("uf"),
+  tags: text("tags").array().notNull().default([]),
+  vendedorCodigo: text("vendedor_codigo"),
+  vendedorEmail: text("vendedor_email"),
+  inativo: boolean("inativo").notNull().default(false),
+  atualizadoEm: timestamp("atualizado_em", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("omie_clientes_doc_idx").on(t.documento),
+  index("omie_clientes_email_idx").on(t.email),
+]);

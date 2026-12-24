@@ -6,7 +6,7 @@ import { getConfig } from "../integrations/store";
 import { getSetting } from "../settings";
 import { AI_PROVIDERS, replyAsAgent, type AiProvider } from "../ai";
 import { qrSend } from "./gateway";
-import { conhecimentoParaIA } from "@/lib/ia-treino";
+import { conhecimentoParaIA, segundosDigitando, tempoResposta } from "@/lib/ia-treino";
 import { contextoIA } from "../ia-contexto";
 import { oficialSend } from "./oficial";
 import { enviarModelo, modeloAprovado, type EnvioModelo } from "./modelos-meta";
@@ -173,7 +173,7 @@ export async function handleIncoming(m: Incoming) {
   const pegou = await disparar("whatsapp.mensagem", { chat: m.chat, telefone: m.chat, conexao: m.conexaoId, vendedorId: cx.userId, nome: m.name ?? null, texto: m.text }, inserted[0].id)
     .catch((e) => { console.error("automação:", e instanceof Error ? e.message : e); return 0; });
   if (pegou) return;
-  replyWithAI(m.conexaoId, m.chat).catch((e) => console.error("IA:", e instanceof Error ? e.message : e));
+  replyWithAI(m.conexaoId, m.chat, inserted[0].id).catch((e) => console.error("IA:", e instanceof Error ? e.message : e));
 }
 
 async function historico(conexaoId: string, chat: string) {
@@ -208,16 +208,28 @@ export async function responderComIA(chat: string, conexaoId?: string | null) {
   return true;
 }
 
-async function replyWithAI(conexaoId: string, chat: string) {
+const espera = (seg: number) => new Promise((r) => setTimeout(r, seg * 1000));
+
+async function replyWithAI(conexaoId: string, chat: string, mensagemId?: string) {
   if (!(await iaLigadaEm(conexaoId))) return;
   const row = await db.query.waChats.findFirst({ where: daConversa(conexaoId, chat) });
   if (row?.aiPaused) return;
-  // Espera um pouco para juntar mensagens que o cliente manda em sequência.
-  await new Promise((r) => setTimeout(r, 4000));
+  // Espera o tempo configurado em Treinamento da IA para juntar mensagens seguidas e não parecer robô.
+  const tempo = await tempoResposta();
+  await espera(Number(process.env.IA_ESPERA_SEG ?? tempo.esperaSeg));
   const last = await db.query.waMessages.findFirst({ where: and(eq(M.conexaoId, conexaoId), eq(M.chat, chat)), orderBy: desc(M.createdAt) });
   if (!last || last.fromMe) return; // já respondido, ou outra execução cuidou
+  if (mensagemId && last.id !== mensagemId) return; // chegou mensagem mais nova: quem responde é a execução dela
+  if ((await db.query.waChats.findFirst({ where: daConversa(conexaoId, chat), columns: { aiPaused: true } }))?.aiPaused) return;
   const answer = await gerarResposta(conexaoId, chat);
   if (!answer?.text) return;
+  // "Digitando": um tempo proporcional ao tamanho da resposta; se o cliente escrever de novo nesse meio tempo, recomeça.
+  const digitar = Number(process.env.IA_ESPERA_SEG ? 0 : segundosDigitando(tempo, answer.text));
+  if (digitar > 0) {
+    await espera(digitar);
+    const depois = await db.query.waMessages.findFirst({ where: and(eq(M.conexaoId, conexaoId), eq(M.chat, chat)), orderBy: desc(M.createdAt) });
+    if (!depois || depois.id !== last.id) return;
+  }
   await sendMessage(chat, answer.text, "ia", { conexao: conexaoId });
   if (answer.handoff) await setAiPaused(chat, true, conexaoId);
 }

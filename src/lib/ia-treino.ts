@@ -49,3 +49,21 @@ export async function conhecimentoParaIA() {
   }
   return out;
 }
+
+/** Tempo de resposta da IA no WhatsApp: espera antes de responder (junta mensagens seguidas) e "tempo de digitação". */
+export type TempoResposta = { esperaSeg: number; digitar: boolean; maxDigitarSeg: number };
+export const TEMPO_PADRAO: TempoResposta = { esperaSeg: 15, digitar: true, maxDigitarSeg: 20 };
+const limita = (n: unknown, min: number, max: number, padrao: number) => { const v = Number(n); return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : padrao; };
+
+export async function tempoResposta(): Promise<TempoResposta> {
+  try {
+    const v = JSON.parse((await getSetting("ia.tempo")) || "{}") as Partial<TempoResposta>;
+    return { esperaSeg: limita(v.esperaSeg, 2, 300, TEMPO_PADRAO.esperaSeg), digitar: v.digitar ?? TEMPO_PADRAO.digitar, maxDigitarSeg: limita(v.maxDigitarSeg, 0, 120, TEMPO_PADRAO.maxDigitarSeg) };
+  } catch { return { ...TEMPO_PADRAO }; }
+}
+export async function salvarTempoResposta(t: TempoResposta) { await setSetting("ia.tempo", JSON.stringify(t)); }
+
+/** Segundos de "digitação" para um texto: ~6 caracteres por segundo, até o máximo configurado. */
+export function segundosDigitando(t: TempoResposta, texto: string) {
+  return t.digitar ? Math.min(t.maxDigitarSeg, Math.round(texto.length / 6)) : 0;
+}

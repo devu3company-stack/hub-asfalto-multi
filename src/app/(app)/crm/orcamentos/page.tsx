@@ -52,6 +52,7 @@ export default async function Orcamentos({ searchParams }: { searchParams: { s?:
                 <span className="font-display font-bold">Nº {numeroFormatado(o.numero)}</span>
                 <Badge tone={TOM[o.status] ?? "gray"}>{STATUS_ORCAMENTO[o.status] ?? o.status}</Badge>
                 <span className="text-sm text-graphite">{o.dados.nome || o.chat || o.dados.email || "Cliente"}{o.chat ? ` · ${o.chat}` : ""}{o.canal === "email" ? ` · por e-mail (${o.dados.email})` : ""}</span>
+                {o.dados.clienteOmie && <span className="text-xs rounded-full bg-[#E8F5EC] text-[#1B6B3A] px-2 py-0.5">Já é cliente no Omie{o.dados.clienteOmie.tags.length ? ` · ${o.dados.clienteOmie.tags.join(", ")}` : ""}</span>}
                 <span className="ml-auto font-bold">{o.total ? brl(o.total) : ""}</span>
               </div>
               {o.itens.length > 0 && (

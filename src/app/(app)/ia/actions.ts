@@ -2,7 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { audit, requireModule } from "@/lib/auth";
 import { setSetting } from "@/lib/settings";
-import { moverItem, removerItem, salvarItem } from "@/lib/ia-treino";
+import { moverItem, removerItem, salvarItem, salvarTempoResposta } from "@/lib/ia-treino";
 import { testarIA } from "@/lib/whatsapp/service";
 
 type Estado = { ok: boolean; message: string } | undefined;
@@ -49,4 +49,16 @@ export async function testar(_p: Teste, form: FormData): Promise<Teste> {
   if (!pergunta) return { erro: "Escreva uma pergunta de cliente." };
   try { return { ...(await testarIA(pergunta)), pergunta }; }
   catch (e) { return { erro: e instanceof Error ? e.message : "Falha ao falar com a IA.", pergunta }; }
+}
+
+export async function salvarTempo(_p: Estado, form: FormData): Promise<Estado> {
+  const u = await requireModule("ia", "edit");
+  const esperaSeg = Number(String(form.get("esperaSeg") ?? "").replace(",", "."));
+  const maxDigitarSeg = Number(String(form.get("maxDigitarSeg") ?? "0").replace(",", ".")) || 0;
+  if (!(esperaSeg >= 2 && esperaSeg <= 300)) return { ok: false, message: "A espera precisa ficar entre 2 e 300 segundos." };
+  if (!(maxDigitarSeg >= 0 && maxDigitarSeg <= 120)) return { ok: false, message: "O tempo de digitação vai de 0 a 120 segundos." };
+  await salvarTempoResposta({ esperaSeg: Math.round(esperaSeg), digitar: form.get("digitar") === "1", maxDigitarSeg: Math.round(maxDigitarSeg) });
+  await audit(u.id, "ia.tempo", `${esperaSeg}s`);
+  revalidatePath("/ia");
+  return { ok: true, message: "Tempo de resposta salvo." };
 }
