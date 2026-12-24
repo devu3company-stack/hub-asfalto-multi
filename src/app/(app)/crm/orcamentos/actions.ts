@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { audit, requireModule } from "@/lib/auth";
 import type { FormMsg } from "@/components/ActionForm";
 import { configOrcamento, descartarOrcamento, enviarOrcamento, marcarResultado, montarOrcamento, salvarConfigOrcamento } from "@/lib/orcamentos";
-import { lerFaixas, lerRegras, type ProdutoOrcamento } from "@/lib/orcamentos/config";
+import { lerFaixas, lerPrecos, lerRegras, type ProdutoOrcamento } from "@/lib/orcamentos/config";
 
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const num = (f: FormData, k: string) => { const n = Number(txt(f, k).replace(/\./g, "").replace(",", ".")); return Number.isFinite(n) ? n : 0; };
@@ -17,6 +17,7 @@ export async function salvarConfig(_p: FormMsg, f: FormData): Promise<FormMsg> {
     produtoId: id,
     rendimentoM2: Math.max(0, Number(String(f.get(`rend_${id}`) ?? "").replace(",", ".")) || 0),
     faixas: lerFaixas(String(f.get(`faixas_${id}`) ?? "")),
+    precos: lerPrecos(String(f.get(`precos_${id}`) ?? "")),
     estoqueFixo: String(f.get(`est_${id}`) ?? "").trim() === "" ? null : Math.max(0, Math.round(Number(String(f.get(`est_${id}`)).replace(/\./g, "").replace(",", ".")) || 0)),
   }));
   const ligado = f.get("ligado") === "sim";

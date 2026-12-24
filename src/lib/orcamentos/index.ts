@@ -13,7 +13,7 @@ import { semMedidas, volumes } from "../produtos";
 import { emailValido } from "../email/contatos";
 import { enviarEmailDireto, marcaDa } from "../email/envio";
 import { lojaValida } from "../lojas";
-import { brl, descontoPorQuantidade, lerConfig, regraDoCliente, type ConfigOrcamento } from "./config";
+import { brl, descontoPorQuantidade, lerConfig, precoPorQuantidade, regraDoCliente, type ConfigOrcamento } from "./config";
 import { acharClienteOmie, cadastrarClienteOmie, precoNaTabela, titulosEmAtraso, usuarioDoVendedor } from "../omie-clientes";
 import { gerarPdf, numeroFormatado } from "./pdf";
 
@@ -363,11 +363,13 @@ export async function montarOrcamento(id: string, extra: { vendedorId?: string |
   }
   const qtd = d.quantidade ?? (d.areaM2 && pc?.rendimentoM2 ? Math.ceil(d.areaM2 / pc.rendimentoM2) : 0);
   if (!qtd) pend.push("Quantidade não informada");
-  if (!p.valorUnit && !(cfg.clientes.usar && d.clienteOmie && regraDoCliente(cfg.clientes.regras, d.clienteOmie.tags)?.tabela)) pend.push("Produto sem preço no cadastro (Omie)");
+  const precoTabela = precoPorQuantidade(pc?.precos, qtd || 1);
+  if (!p.valorUnit && !precoTabela && !(cfg.clientes.usar && d.clienteOmie && regraDoCliente(cfg.clientes.regras, d.clienteOmie.tags)?.tabela)) pend.push("Produto sem preço no cadastro (Omie)");
   // Quem já é cliente no Omie: condição pela etiqueta (desconto e/ou tabela de preço) e títulos em atraso.
   const cli = cfg.clientes.usar ? d.clienteOmie : null;
   const regra = cli ? regraDoCliente(cfg.clientes.regras, cli.tags) : null;
-  let valorUnit = p.valorUnit;
+  // Tabela de preço por quantidade do agente (a da loja) vale no lugar do preço do Omie.
+  let valorUnit = precoTabela ?? p.valorUnit;
   if (regra?.tabela) {
     const preco = await precoNaTabela(lojaValida(o.loja), regra.tabela, p.omieId).catch(() => null);
     if (preco) valorUnit = preco;
@@ -377,7 +379,7 @@ export async function montarOrcamento(id: string, extra: { vendedorId?: string |
     const t = await titulosEmAtraso(lojaValida(o.loja), cli.codigo);
     if (t?.quantidade) pend.push(`Cliente com ${t.quantidade} título(s) em atraso no Omie (${brl(t.total)})`);
   }
-  const pct = Math.max(descontoPorQuantidade(pc?.faixas ?? [], qtd), cli ? (regra ? regra.descontoPct : cfg.clientes.descontoPct) : 0);
+  const pct = Math.max(precoTabela ? 0 : descontoPorQuantidade(pc?.faixas ?? [], qtd), cli ? (regra ? regra.descontoPct : cfg.clientes.descontoPct) : 0);
   const bruto = Math.round(qtd * valorUnit * 100) / 100;
   const desconto = Math.round(bruto * pct) / 100;
   const itens: ItemOrcamento[] = [{ produtoId: p.id, codigo: p.codigo, descricao: p.descricao, unidade: p.unidade, quantidade: qtd, valorUnit, descontoPct: pct, total: Math.round((bruto - desconto) * 100) / 100 }];

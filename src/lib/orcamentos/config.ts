@@ -2,7 +2,9 @@
 
 export type FaixaDesconto = { min: number; descontoPct: number };
 /** estoqueFixo: estoque que o agente considera para este produto (null = o do Omie). Serve para produto de fabricação própria. */
-export type ProdutoOrcamento = { produtoId: string; rendimentoM2: number; faixas: FaixaDesconto[]; estoqueFixo?: number | null };
+/** precos: tabela de preço por quantidade (R$ por unidade a partir de "min"); quando existe, substitui o preço do Omie e o desconto em %. */
+export type PrecoFaixa = { min: number; preco: number };
+export type ProdutoOrcamento = { produtoId: string; rendimentoM2: number; faixas: FaixaDesconto[]; estoqueFixo?: number | null; precos?: PrecoFaixa[] };
 
 /** Condição para quem já é cliente no Omie: por etiqueta (tag) do cliente, desconto e/ou tabela de preço do Omie. */
 export type RegraCliente = { tag: string; descontoPct: number; tabela: string | null };
@@ -56,6 +58,22 @@ export function lerFaixas(txt: string): FaixaDesconto[] {
     return { min: a, descontoPct: b };
   }).filter((f) => f.min > 0 && f.descontoPct > 0 && f.descontoPct < 100).sort((a, b) => a.min - b.min);
 }
+/** "1:69,90; 6:64,90; 11:59,90" (uma faixa por linha também vale) → preço por unidade a partir de cada quantidade. */
+export function lerPrecos(txt: string): PrecoFaixa[] {
+  return txt.split(/[;\n]/).map((p) => p.trim()).filter(Boolean).map((p) => {
+    const [a, b] = p.split(/[:=]/);
+    const min = Number(String(a ?? "").replace(/\D/g, ""));
+    const preco = Number(String(b ?? "").replace(/[^\d,.]/g, "").replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", "."));
+    return { min, preco: Math.round(preco * 100) / 100 };
+  }).filter((f) => f.min > 0 && f.preco > 0).sort((a, b) => a.min - b.min);
+}
+export const precosTexto = (f: PrecoFaixa[] = []) => f.map((x) => `${x.min}:${x.preco.toFixed(2).replace(".", ",")}`).join("; ");
+/** Preço da maior faixa alcançada (abaixo da primeira faixa, vale a primeira). null = sem tabela. */
+export function precoPorQuantidade(f: PrecoFaixa[] | undefined, qtd: number) {
+  if (!f?.length) return null;
+  return (f.filter((x) => qtd >= x.min).pop() ?? f[0]).preco;
+}
+
 export const faixasTexto = (f: FaixaDesconto[]) => f.map((x) => `${x.min}:${x.descontoPct}`).join(", ");
 
 /** Desconto (%) pela quantidade: vale a maior faixa alcançada. */

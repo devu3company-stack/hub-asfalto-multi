@@ -5,7 +5,7 @@ import { db, schema } from "@/lib/db";
 import { PageHeader } from "@/components/ui";
 import ActionForm from "@/components/ActionForm";
 import { configOrcamento } from "@/lib/orcamentos";
-import { faixasTexto, regrasTexto } from "@/lib/orcamentos/config";
+import { faixasTexto, precosTexto, regrasTexto } from "@/lib/orcamentos/config";
 import { estadoSincronizacao } from "@/lib/omie-clientes";
 import { nomeLoja } from "@/lib/lojas";
 import { listarContas } from "@/lib/email/contas";
@@ -59,7 +59,7 @@ export default async function ConfigOrcamento() {
           <p className="text-sm text-graphite">O preço vem do cadastro (Omie) e o estoque também. Mudou o preço no Omie, o orçamento acompanha na próxima atualização.</p>
           <ProdutosAgente
             produtos={produtos.map((p) => ({ id: p.id, codigo: p.codigo, descricao: p.descricao, unidade: p.unidade, valorUnit: p.valorUnit, estoque: p.estoque, semMedidas: semMedidas(p) }))}
-            iniciais={c.produtos.map((p) => ({ produtoId: p.produtoId, rendimentoM2: p.rendimentoM2, faixas: faixasTexto(p.faixas), estoqueFixo: p.estoqueFixo ?? null }))}
+            iniciais={c.produtos.map((p) => ({ produtoId: p.produtoId, rendimentoM2: p.rendimentoM2, faixas: faixasTexto(p.faixas), estoqueFixo: p.estoqueFixo ?? null, precos: precosTexto(p.precos) }))}
           />
           <div className="max-w-xs">
             <label htmlFor="cepOrigem" className="label">CEP de saída dos produtos do agente</label>

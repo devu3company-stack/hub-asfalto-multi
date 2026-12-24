@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 
 type P = { id: string; codigo: string | null; descricao: string; unidade: string | null; valorUnit: number; estoque: number | null; semMedidas: boolean };
-type Linha = { produtoId: string; rendimentoM2: number; faixas: string; estoqueFixo?: number | null };
+type Linha = { produtoId: string; rendimentoM2: number; faixas: string; estoqueFixo?: number | null; precos?: string };
 
 const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
@@ -32,6 +32,11 @@ export default function ProdutosAgente({ produtos, iniciais }: { produtos: P[]; 
             </div>
             {p && !p.valorUnit && <p className="text-xs text-[#A0261C]">Sem preço no Omie: os orçamentos deste produto vão sempre para aprovação.</p>}
             {p?.semMedidas && <p className="text-xs text-[#A0261C]">Sem peso e medidas: o frete não é calculado. Complete em Fretes › Produtos.</p>}
+            <div>
+              <label htmlFor={`precos_${l.produtoId}`} className="label">Tabela de preço por quantidade <span className="font-normal text-graphite-muted">(opcional)</span></label>
+              <textarea id={`precos_${l.produtoId}`} name={`precos_${l.produtoId}`} defaultValue={l.precos ?? ""} rows={2} className="input h-auto py-2 text-sm" placeholder="1:69,90; 6:64,90; 11:59,90" />
+              <p className="text-xs text-graphite-muted mt-1">A partir de quantas unidades : preço de cada uma. Quando preenchida, vale no lugar do preço do Omie e do desconto em %.</p>
+            </div>
             <div className="grid sm:grid-cols-3 gap-3">
               <div>
                 <label htmlFor={`rend_${l.produtoId}`} className="label">Rendimento (m² por {(p?.unidade ?? "unidade").toLowerCase()}) <span className="font-normal text-graphite-muted">(opcional)</span></label>
