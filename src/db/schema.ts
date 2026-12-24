@@ -783,6 +783,10 @@ export type DadosOrcamento = {
   /** Cliente cadastrado no Omie por este orçamento; já pediu o CPF/CNPJ uma vez. */
   clienteNovo?: boolean; pediuDocumento?: boolean;
   emails?: { deCliente: boolean; texto: string; assunto: string; messageId: string | null; em: string }[];
+  /** Orçamento lançado no Omie da loja (etapa 00): código e número do Omie e o total lançado. */
+  omie?: { codigo: string; numero: string | null; total: number } | null;
+  /** Acompanhamento depois do envio: quantas mensagens já foram e quando foi a última. */
+  followups?: number; ultimoFollowup?: string | null;
 };
 export type ItemOrcamento = { produtoId: string; codigo: string | null; descricao: string; unidade: string | null; quantidade: number; valorUnit: number; descontoPct: number; total: number };
 

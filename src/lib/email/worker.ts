@@ -21,6 +21,11 @@ async function clientesOmie() {
   await rotinaClientesOmie();
 }
 
+async function followupOrcamentos() {
+  const { acompanharOrcamentos } = await import("../orcamentos");
+  await acompanharOrcamentos();
+}
+
 async function cotacoesEmail() {
   const { lerCaixasCotacao } = await import("../orcamentos/email");
   await lerCaixasCotacao();
@@ -35,7 +40,7 @@ export function iniciarWorkerEmail() {
     ocupado = true;
     try {
       // Cada rotina por si: um erro numa não pode impedir as outras (ex.: as automações de checkout abandonado).
-      for (const [nome, rotina] of [["e-mail", rodarAutomacoes], ["fila de e-mail", processarFila], ["pedidos", rotinasPedidos], ["automações", rodarRegras], ["estoque baixo", alertaEstoque], ["cotações por e-mail", cotacoesEmail], ["clientes do Omie", clientesOmie]] as const) {
+      for (const [nome, rotina] of [["e-mail", rodarAutomacoes], ["fila de e-mail", processarFila], ["pedidos", rotinasPedidos], ["automações", rodarRegras], ["estoque baixo", alertaEstoque], ["cotações por e-mail", cotacoesEmail], ["clientes do Omie", clientesOmie], ["follow-up de orçamentos", followupOrcamentos]] as const) {
         await rotina().catch((e: unknown) => console.error(`worker (${nome}):`, e instanceof Error ? e.message : e));
       }
     } finally {

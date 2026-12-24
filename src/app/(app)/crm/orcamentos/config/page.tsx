@@ -4,40 +4,53 @@ import { requireModule } from "@/lib/auth";
 import { db, schema } from "@/lib/db";
 import { PageHeader } from "@/components/ui";
 import ActionForm from "@/components/ActionForm";
-import { configOrcamento } from "@/lib/orcamentos";
+import { configOrcamento, configsOrcamento } from "@/lib/orcamentos";
 import { faixasTexto, precosTexto, regrasTexto } from "@/lib/orcamentos/config";
 import { estadoSincronizacao } from "@/lib/omie-clientes";
-import { nomeLoja } from "@/lib/lojas";
+import { LOJAS, lojaValida, nomeLoja } from "@/lib/lojas";
 import { listarContas } from "@/lib/email/contas";
 import { semMedidas } from "@/lib/produtos";
 import { cepOrigemPadrao } from "@/lib/frete";
 import { getSetting } from "@/lib/settings";
 import { getConfig } from "@/lib/integrations/store";
-import { atualizarClientesOmie, salvarConfig } from "../actions";
+import { atualizarClientesOmie, copiarProdutos, salvarConfig } from "../actions";
 import ProdutosAgente from "./ProdutosAgente";
 
 export const dynamic = "force-dynamic";
 
-export default async function ConfigOrcamento() {
+export default async function ConfigOrcamento({ searchParams }: { searchParams: { loja?: string } }) {
   await requireModule("integracoes", "edit");
-  const c = await configOrcamento();
+  const loja = lojaValida(searchParams.loja);
+  const c = await configOrcamento(loja);
+  const outras = (await configsOrcamento()).filter((x) => x.loja !== loja);
   const P = schema.produtos;
-  const [produtos, contas, cep, ia, sinc] = await Promise.all([
+  const [produtos, contas, cep, ia, sinc, conexoes, conta] = await Promise.all([
     db.select().from(P).where(and(eq(P.ativo, true), eq(P.loja, c.loja))).orderBy(asc(P.descricao)),
     listarContas(true),
     cepOrigemPadrao(c.loja),
     getSetting("ia.provedor").then((p) => (p ? getConfig(p) : null)),
     estadoSincronizacao(c.loja),
+    db.select().from(schema.waConexoes).orderBy(asc(schema.waConexoes.nome)),
+    getSetting(`pedidos.${loja}.contaCorrente`),
   ]);
+  const deOutra = (id: string) => outras.find((o) => o.conexoes.includes(id));
   return (
     <>
       <PageHeader title="Agente de orçamento" subtitle="O que o agente pode orçar e como o orçamento sai para o cliente.">
         <Link href="/crm/orcamentos" className="btn-outline">Voltar aos orçamentos</Link>
       </PageHeader>
+      <nav className="flex flex-wrap gap-2" aria-label="Loja">
+        {LOJAS.map((l) => (
+          <Link key={l.id} href={`/crm/orcamentos/config?loja=${l.id}`} aria-current={l.id === loja ? "page" : undefined}
+            className={l.id === loja ? "btn-primary" : "btn-outline"}>{l.nome}</Link>
+        ))}
+      </nav>
+      <p className="text-sm text-graphite">Cada loja tem o seu agente: produtos, preços, Omie e os números do WhatsApp em que ele responde. Você está configurando a <strong>{nomeLoja(loja)}</strong>.</p>
       {!cep && !c.cepOrigem && <p className="card text-sm bg-[#FFF8E6]">Falta o CEP de onde saem as mercadorias (Fretes). Sem ele o frete não é calculado e o orçamento vai para aprovação.</p>}
       {!ia && <p className="card text-sm bg-[#FFF8E6]">Nenhuma IA escolhida no WhatsApp. O agente funciona com regras simples, mas entende muito melhor com a IA ligada (WhatsApp › Configurações).</p>}
       <section className="card">
         <ActionForm action={salvarConfig} label="Salvar">
+          <input type="hidden" name="loja" value={loja} />
           <label className="flex items-center gap-2 text-sm min-h-[44px] font-semibold">
             <input type="checkbox" name="ligado" value="sim" defaultChecked={c.ligado} className="w-5 h-5 accent-[#E87722]" />
             Ligar o agente de orçamento nos números do WhatsApp com IA ligada
@@ -49,9 +62,20 @@ export default async function ConfigOrcamento() {
             <label className="flex items-start gap-2 text-sm min-h-[44px]"><input type="radio" name="modo" value="automatico" defaultChecked={c.modo === "automatico"} className="w-5 h-5 mt-0.5 accent-[#E87722]" />
               <span><strong>Envia sozinho</strong> quando está tudo certo. Vai para o vendedor só se faltar preço, estoque ou frete, ou passar do limite abaixo.</span></label>
           </fieldset>
-          <div className="grid sm:grid-cols-3 gap-3">
-            <div><label htmlFor="loja" className="label">Loja (preços e estoque)</label>
-              <select id="loja" name="loja" defaultValue={c.loja} className="input"><option value="asfaltomulti">Asfalto Multi</option><option value="lojadoasfalto">Loja do Asfalto</option></select></div>
+          <fieldset className="flex flex-col gap-1">
+            <legend className="label">Números do WhatsApp em que o agente da {nomeLoja(loja)} responde</legend>
+            {conexoes.map((x) => {
+              const outra = deOutra(x.id);
+              return (
+                <label key={x.id} className="flex items-center gap-2 text-sm min-h-[44px]">
+                  <input type="checkbox" name="conexao" value={x.id} defaultChecked={c.conexoes.includes(x.id)} className="w-5 h-5 accent-[#E87722]" />
+                  <span>{x.nome}{x.numero ? ` (${x.numero})` : ""}{!x.iaLigada ? " · IA desligada neste número" : ""}{outra ? ` · hoje com a ${nomeLoja(outra.loja)}` : ""}</span>
+                </label>
+              );
+            })}
+            <p className="text-xs text-graphite-muted">Sem nenhum marcado, o agente desta loja responde nos números que nenhuma outra loja escolheu. Marcar aqui tira o número da outra loja.</p>
+          </fieldset>
+          <div className="grid sm:grid-cols-2 gap-3">
             <div><label htmlFor="validadeDias" className="label">Validade (dias)</label><input id="validadeDias" name="validadeDias" defaultValue={c.validadeDias} inputMode="numeric" className="input" /></div>
             <div><label htmlFor="limite" className="label">Acima de (R$) vai para aprovação</label><input id="limite" name="limite" defaultValue={c.limiteSemAprovacao || ""} inputMode="decimal" className="input" placeholder="0 = sem limite" /></div>
           </div>
@@ -67,6 +91,16 @@ export default async function ConfigOrcamento() {
             <p className="text-xs text-graphite-muted mt-1">De onde sai a carga para o cálculo do frete (ex.: a usina).</p>
           </div>
           <label className="flex items-center gap-2 text-sm min-h-[44px]"><input type="checkbox" name="freteSemCotacao" value="combinar" defaultChecked={c.freteSemCotacao === "combinar"} className="w-5 h-5 accent-[#E87722]" />Se nenhuma transportadora atender o CEP, mandar o orçamento com &quot;frete a combinar&quot; (sem isso, vai para aprovação)</label>
+          <h2 className="font-display font-bold text-lg mt-2">Omie da {nomeLoja(loja)}</h2>
+          <label className="flex items-start gap-2 text-sm min-h-[44px]"><input type="checkbox" name="lancarOmie" value="sim" defaultChecked={c.lancarOmie} className="w-5 h-5 mt-0.5 accent-[#E87722]" />
+            <span>Lançar cada orçamento no Omie como <strong>Orçamento de Venda</strong> e usar o número do Omie no PDF e na mensagem. Usa a conta corrente e a categoria de Pedidos › Configuração{conta ? "" : <strong> (ainda não escolhidas para esta loja)</strong>}. Se o Omie recusar, o orçamento vai para aprovação com o motivo.</span></label>
+          <h2 className="font-display font-bold text-lg mt-2">Acompanhamento depois do envio</h2>
+          <label className="flex items-center gap-2 text-sm min-h-[44px]"><input type="checkbox" name="fu_ligado" value="sim" defaultChecked={c.followup.ligado} className="w-5 h-5 accent-[#E87722]" />Se o cliente não responder, perguntar no WhatsApp se recebeu o orçamento e se ficou alguma dúvida</label>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div><label htmlFor="fu_horas" className="label">A cada (horas)</label><input id="fu_horas" name="fu_horas" defaultValue={c.followup.horas} inputMode="decimal" className="input" /></div>
+            <div><label htmlFor="fu_max" className="label">No máximo (mensagens)</label><input id="fu_max" name="fu_max" defaultValue={c.followup.max} inputMode="numeric" className="input" /></div>
+          </div>
+          <p className="text-xs text-graphite-muted">Só das 8h às 20h. Para quando o cliente responde, quando uma pessoa assume a conversa ou quando o orçamento é marcado como aceito ou recusado.</p>
           <h2 className="font-display font-bold text-lg mt-2">Quem já é cliente no Omie</h2>
           <p className="text-sm text-graphite">O agente procura a pessoa no cadastro de clientes do Omie pelo telefone do WhatsApp, pelo e-mail ou pelo CPF/CNPJ. Se achar, usa os dados do cadastro e não pergunta de novo.</p>
           <label className="flex items-center gap-2 text-sm min-h-[44px]"><input type="checkbox" name="cli_usar" value="sim" defaultChecked={c.clientes.usar} className="w-5 h-5 accent-[#E87722]" />Procurar no Omie se já é cliente</label>
@@ -101,8 +135,19 @@ export default async function ConfigOrcamento() {
           {sinc.em ? `${sinc.total ?? 0} clientes do Omie da ${nomeLoja(sinc.destino)}, atualizados em ${new Date(sinc.em).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}.` : `Ainda não copiados do Omie da ${nomeLoja(sinc.destino)}.`}
           {" "}O hub atualiza sozinho a cada 6 horas.
         </p>
-        <ActionForm action={atualizarClientesOmie} label="Atualizar agora"><input type="hidden" name="x" value="1" /></ActionForm>
+        <ActionForm action={atualizarClientesOmie} label="Atualizar agora"><input type="hidden" name="loja" value={loja} /></ActionForm>
       </section>
+      {outras.some((o) => o.produtos.length) && (
+        <section className="card flex flex-col gap-2">
+          <h2 className="font-display font-bold text-lg">Copiar produtos de outra loja</h2>
+          <p className="text-sm text-graphite">Traz os produtos do agente de outra loja com as tabelas de preço, o estoque e o rendimento, achando o mesmo produto no cadastro da {nomeLoja(loja)} pelo código ou pela descrição.</p>
+          {outras.filter((o) => o.produtos.length).map((o) => (
+            <ActionForm key={o.loja} action={copiarProdutos} label={`Copiar da ${nomeLoja(o.loja)} (${o.produtos.length})`} busy="Copiando...">
+              <input type="hidden" name="loja" value={loja} /><input type="hidden" name="de" value={o.loja} />
+            </ActionForm>
+          ))}
+        </section>
+      )}
       <section className="card text-sm text-graphite flex flex-col gap-1">
         <h2 className="font-display font-bold text-lg text-graphite">Como o agente conversa</h2>
         <p>Quando o cliente pede preço ou orçamento num número com IA ligada, o agente pergunta só o que falta, uma coisa por vez: produto, quantidade (ou área em m²), entrega ou retirada, CEP, nome com CPF/CNPJ e se quer por e-mail.</p>

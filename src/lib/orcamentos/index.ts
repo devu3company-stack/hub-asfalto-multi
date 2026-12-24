@@ -12,10 +12,11 @@ import { cotar, cepOrigemPadrao } from "../frete";
 import { semMedidas, volumes } from "../produtos";
 import { emailValido } from "../email/contatos";
 import { enviarEmailDireto, marcaDa } from "../email/envio";
-import { lojaValida } from "../lojas";
+import { LOJA_PADRAO, LOJAS, lojaValida, nomeLoja, type LojaId } from "../lojas";
 import { brl, descontoPorQuantidade, lerConfig, precoPorQuantidade, regraDoCliente, type ConfigOrcamento } from "./config";
 import { acharClienteOmie, cadastrarClienteOmie, precoNaTabela, titulosEmAtraso, usuarioDoVendedor } from "../omie-clientes";
-import { gerarPdf, numeroFormatado } from "./pdf";
+import { gerarPdf, numeroExibido, numeroFormatado } from "./pdf";
+import { lancarOrcamentoOmie } from "./omie";
 
 /*
  * Agente de orçamento: o cliente pede um orçamento no WhatsApp, o agente pergunta só o que falta
@@ -26,8 +27,28 @@ import { gerarPdf, numeroFormatado } from "./pdf";
 
 const O = schema.orcamentos, N = schema.crmNegociacoes;
 
-export async function configOrcamento() { return lerConfig(await getSetting("orcamento.config")); }
-export async function salvarConfigOrcamento(c: ConfigOrcamento) { await setSetting("orcamento.config", JSON.stringify(c)); }
+/*
+ * Uma configuração por loja (setting orcamento.config.<loja>). A antiga "orcamento.config" vale para a loja que ela indicava.
+ * Cada loja escolhe em quais números do WhatsApp o agente dela responde; o orçamento usa o Omie, os produtos e a marca dessa loja.
+ */
+export async function configOrcamento(loja: LojaId = LOJA_PADRAO): Promise<ConfigOrcamento> {
+  const propria = await getSetting(`orcamento.config.${loja}`);
+  if (propria) return { ...lerConfig(propria), loja };
+  const antiga = lerConfig(await getSetting("orcamento.config"));
+  if (antiga.loja === loja) return antiga;
+  return { ...lerConfig(null), loja };
+}
+export async function salvarConfigOrcamento(c: ConfigOrcamento) { await setSetting(`orcamento.config.${c.loja}`, JSON.stringify(c)); }
+export async function configsOrcamento() { return Promise.all(LOJAS.map((l) => configOrcamento(l.id))); }
+
+/** Qual loja atende este número: a que escolheu o número; se nenhuma escolheu, a que não escolheu número nenhum. */
+export async function configDaConexao(conexaoId: string): Promise<ConfigOrcamento | null> {
+  const todas = (await configsOrcamento()).filter((c) => c.ligado && c.produtos.length);
+  return todas.find((c) => c.conexoes.includes(conexaoId))
+    ?? todas.find((c) => !c.conexoes.length && !(todas.some((o) => o.conexoes.includes(conexaoId))))
+    ?? null;
+}
+const cfgDo = (o: { loja: string }) => configOrcamento(lojaValida(o.loja));
 
 const pasta = () => path.join(path.dirname(process.env.MANUAIS_DIR ?? "/app/data/manuais"), "orcamentos");
 export async function lerPdf(arquivo: string) { return readFile(path.join(pasta(), path.basename(arquivo))); }
@@ -41,8 +62,8 @@ const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
  * agente de orçamento cuida da mensagem (há uma coleta aberta ou o cliente pediu preço/orçamento).
  */
 export async function orcamentoDaMensagem(conexaoId: string, chat: string, texto: string): Promise<string | null> {
-  const cfg = await configOrcamento();
-  if (!cfg.ligado || !cfg.produtos.length) return null;
+  const cfg = await configDaConexao(conexaoId);
+  if (!cfg) return null;
   const aberto = await db.query.orcamentos.findFirst({
     where: and(eq(O.conexaoId, conexaoId), eq(O.chat, chat), eq(O.status, "coletando"), gt(O.updatedAt, new Date(Date.now() - 48 * 3600_000))),
     orderBy: desc(O.createdAt),
@@ -224,7 +245,7 @@ export async function continuarOrcamento(id: string, extra: { vendedorId?: strin
     if (chatRow?.aiPaused) return; // atendente humano assumiu
     const msgs = await conversa(o.conexaoId, o.chat, o.createdAt);
     if (!msgs.length || msgs[msgs.length - 1].fromMe) return; // já respondido
-    const cfg = await configOrcamento();
+    const cfg = await cfgDo(o);
     const lista = await produtosDoAgente(cfg);
     if (!lista.length) return;
 
@@ -282,7 +303,7 @@ export async function continuarOrcamentoEmail(id: string, perguntar: boolean) {
   if (!o || o.status !== "coletando" || o.canal !== "email") return;
   const emails = o.dados.emails ?? [];
   if (!emails.length || !emails[emails.length - 1].deCliente) return;
-  const cfg = await configOrcamento();
+  const cfg = await cfgDo(o);
   const lista = await produtosDoAgente(cfg);
   const { responderCliente } = await import("./email");
   const responder = (t: string) => responderCliente(id, t).catch((e) => { console.error("orçamento/e-mail:", e); return false; });
@@ -343,7 +364,7 @@ export async function continuarOrcamentoEmail(id: string, perguntar: boolean) {
 export async function montarOrcamento(id: string, extra: { vendedorId?: string | null } = {}) {
   const o = await db.query.orcamentos.findFirst({ where: eq(O.id, id) });
   if (!o) throw new Error("Orçamento não encontrado.");
-  const cfg = await configOrcamento();
+  const cfg = await cfgDo(o);
   const d = o.dados;
   const pc = cfg.produtos.find((x) => x.produtoId === d.produtoId);
   const p = d.produtoId ? await db.query.produtos.findFirst({ where: eq(schema.produtos.id, d.produtoId) }) : null;
@@ -402,12 +423,22 @@ export async function montarOrcamento(id: string, extra: { vendedorId?: string |
   }
   const total = Math.round((bruto - desconto + frete) * 100) / 100;
   if (cfg.limiteSemAprovacao > 0 && total > cfg.limiteSemAprovacao) pend.push(`Total acima de ${brl(cfg.limiteSemAprovacao)}`);
+  // Lança no Omie da loja como Orçamento de Venda (etapa 00) e passa a usar o número do Omie.
+  if (cfg.lancarOmie) {
+    if (!d.clienteOmie) pend.push("Cliente sem cadastro no Omie: o orçamento não foi lançado no Omie");
+    else if (qtd && valorUnit) {
+      try {
+        d.omie = await lancarOrcamentoOmie({ ...o, loja: lojaValida(o.loja), dados: d }, { itens, frete, total, validadeDias: cfg.validadeDias, observacoes: cfg.observacoes });
+        await db.update(O).set({ dados: d }).where(eq(O.id, o.id));
+      } catch (e) { pend.push(`Não consegui lançar o orçamento no Omie da ${nomeLoja(o.loja)} (${e instanceof Error ? e.message : e})`); }
+    }
+  }
   if (cfg.modo === "aprovar") pend.push("Modo de aprovação: o vendedor confere antes de enviar");
 
   const marca = await marcaDa(lojaValida(o.loja));
-  const pdf = await gerarPdf({ numero: o.numero, data: new Date(), empresa: { nome: marca.nome, site: marca.site }, dados: d, telefone: o.chat ?? d.telefone ?? null, itens, subtotal: bruto, desconto, frete, freteInfo, total, cfg });
+  const pdf = await gerarPdf({ numero: o.numero, numeroOmie: d.omie?.numero ?? null, data: new Date(), empresa: { nome: marca.nome, site: marca.site }, dados: d, telefone: o.chat ?? d.telefone ?? null, itens, subtotal: bruto, desconto, frete, freteInfo, total, cfg });
   await mkdir(pasta(), { recursive: true });
-  const arquivo = `orcamento-${numeroFormatado(o.numero)}-${o.id.slice(0, 6)}.pdf`;
+  const arquivo = `orcamento-${numeroExibido(o.numero, d.omie?.numero)}-${o.id.slice(0, 6)}.pdf`;
   await writeFile(path.join(pasta(), arquivo), pdf);
 
   // O vendedor que já atende o cliente no Omie fica como responsável (se tiver usuário no hub com o mesmo e-mail).
@@ -417,7 +448,7 @@ export async function montarOrcamento(id: string, extra: { vendedorId?: string |
 
   if (!pend.length) return enviarOrcamento(id, null);
   if (negociacaoId && cli && !o.negociacaoId) await registrar(negociacaoId, null, "nota", `${d.clienteNovo ? "Cadastrado agora no Omie" : "Já é cliente no Omie"}: ${cli.nome} (código ${cli.codigo})${cli.tags.length ? `, etiquetas ${cli.tags.join(", ")}` : ""}${carteira ? `. Vendedor da carteira: ${carteira.name}` : ""}.`);
-  if (negociacaoId) await registrar(negociacaoId, null, "nota", `Orçamento nº ${numeroFormatado(o.numero)} (${brl(total)}) aguardando aprovação: ${pend.join("; ")}.`);
+  if (negociacaoId) await registrar(negociacaoId, null, "nota", `Orçamento nº ${numeroExibido(o.numero, d.omie?.numero)}${d.omie ? " (Omie)" : ""} (${brl(total)}) aguardando aprovação: ${pend.join("; ")}.`);
   if (o.canal === "email" && o.status === "coletando" && d.email) {
     const { responderCliente } = await import("./email");
     await responderCliente(o.id, `Obrigado${d.nome ? `, ${d.nome.split(" ")[0]}` : ""}! Já recebi tudo. Um vendedor vai conferir os valores e o frete e te envio o orçamento em seguida por aqui.`).catch(() => {});
@@ -433,9 +464,9 @@ export async function enviarOrcamento(id: string, userId: string | null) {
   const o = await db.query.orcamentos.findFirst({ where: eq(O.id, id) });
   if (!o) throw new Error("Orçamento não encontrado.");
   if (!o.pdf) throw new Error("O PDF ainda não foi gerado.");
-  const cfg = await configOrcamento();
+  const cfg = await cfgDo(o);
   const pdf = await lerPdf(o.pdf);
-  const num = numeroFormatado(o.numero);
+  const num = numeroExibido(o.numero, o.dados.omie?.numero);
   const validade = new Date(Date.now() + cfg.validadeDias * 86400_000).toLocaleDateString("pt-BR");
   const linhas = [
     `Segue seu orçamento nº ${num}${o.dados.nome ? `, ${o.dados.nome.split(" ")[0]}` : ""}:`,
@@ -482,7 +513,7 @@ export async function enviarOrcamento(id: string, userId: string | null) {
     } catch (e) { erros.push(`E-mail: ${e instanceof Error ? e.message : e}`); }
   }
   if (!enviados.length) throw new Error(erros.join(" | ") || "Sem WhatsApp nem e-mail para enviar.");
-  await db.update(O).set({ status: "enviado", enviadoEm: new Date(), decididoPor: userId, updatedAt: new Date() }).where(eq(O.id, id));
+  await db.update(O).set({ status: "enviado", enviadoEm: new Date(), decididoPor: userId, dados: { ...o.dados, followups: 0, ultimoFollowup: null }, updatedAt: new Date() }).where(eq(O.id, id));
   if (o.negociacaoId) {
     await moverParaOrcamentoEnviado(o.negociacaoId, o.total);
     await registrar(o.negociacaoId, userId, "nota", `Orçamento nº ${num} enviado por ${enviados.join(" e ")}: ${brl(o.total)}.${erros.length ? ` Falhou: ${erros.join(" | ")}` : ""}`);
@@ -544,4 +575,50 @@ export async function descartarOrcamento(id: string, userId: string) {
 
 export async function marcarResultado(id: string, status: "aceito" | "recusado", userId: string) {
   await db.update(O).set({ status, decididoPor: userId, updatedAt: new Date() }).where(eq(O.id, id));
+}
+
+/* ───────────────────────── Acompanhamento (follow-up) ───────────────────────── */
+
+const TEXTOS_FOLLOWUP = [
+  (nome: string, num: string) => `Oi${nome ? `, ${nome}` : ""}! Conseguiu ver o orçamento nº ${num}? Ficou alguma dúvida? Estou por aqui para ajudar. 🙂`,
+  (nome: string, num: string) => `${nome ? `${nome}, p` : "P"}assando para saber se o orçamento nº ${num} ficou claro. Se quiser, ajusto a quantidade, a entrega ou o frete.`,
+  (nome: string, num: string, validade: string) => `Oi${nome ? `, ${nome}` : ""}! Só lembrando que o orçamento nº ${num} vale até ${validade}. Para fechar o pedido ou tirar uma dúvida, é só responder aqui.`,
+];
+
+/**
+ * Roda a cada minuto (worker de e-mail): orçamento enviado pelo WhatsApp sem resposta do cliente recebe uma mensagem
+ * a cada N horas, até o máximo configurado. Só das 8h às 20h; para quando o cliente responde, quando uma pessoa
+ * assume a conversa (IA pausada), quando ele pediu SAIR ou quando o orçamento sai de "enviado".
+ */
+export async function acompanharOrcamentos() {
+  const h = Number(new Date().toLocaleString("en-US", { timeZone: "America/Sao_Paulo", hour: "2-digit", hour12: false }));
+  if ((h < 8 || h >= 20) && !process.env.ORCAMENTO_FOLLOWUP_QUALQUER_HORA) return; // a variável é só para testes
+  const M = schema.waMessages;
+  for (const cfg of await configsOrcamento()) {
+    const f = cfg.followup;
+    if (!f.ligado || f.max < 1) continue;
+    const lista = await db.query.orcamentos.findMany({
+      where: and(eq(O.loja, cfg.loja), eq(O.status, "enviado"), sql`${O.chat} is not null and ${O.conexaoId} is not null`, gt(O.enviadoEm, new Date(Date.now() - 7 * 86400_000))),
+      limit: 200,
+    });
+    for (const o of lista) {
+      const feitos = o.dados.followups ?? 0;
+      const base = new Date(o.dados.ultimoFollowup ?? o.enviadoEm ?? o.updatedAt);
+      if (feitos >= f.max || Date.now() - base.getTime() < Math.max(0.25, f.horas) * 3600_000) continue;
+      const chat = await db.query.waChats.findFirst({ where: and(eq(schema.waChats.conexaoId, o.conexaoId!), eq(schema.waChats.chat, o.chat!)) });
+      if (!chat || chat.optout || chat.aiPaused) continue;
+      const respondeu = await db.query.waMessages.findFirst({ where: and(eq(M.conexaoId, o.conexaoId!), eq(M.chat, o.chat!), eq(M.fromMe, false), gt(M.createdAt, o.enviadoEm ?? o.updatedAt)) });
+      if (respondeu) continue;
+      const num = numeroExibido(o.numero, o.dados.omie?.numero);
+      const validade = new Date((o.enviadoEm ?? o.updatedAt).getTime() + cfg.validadeDias * 86400_000).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
+      const texto = TEXTOS_FOLLOWUP[Math.min(feitos, TEXTOS_FOLLOWUP.length - 1)]((o.dados.nome ?? "").split(" ")[0], num, validade);
+      // Marca antes de enviar: se o envio travar, não repete a mesma mensagem no minuto seguinte.
+      await db.update(O).set({ dados: { ...o.dados, followups: feitos + 1, ultimoFollowup: new Date().toISOString() } }).where(eq(O.id, o.id));
+      try {
+        const { sendMessage } = await import("../whatsapp/service");
+        await sendMessage(o.chat!, texto, "auto", { conexao: o.conexaoId });
+        if (o.negociacaoId) await registrar(o.negociacaoId, null, "nota", `Acompanhamento ${feitos + 1} de ${f.max} do orçamento nº ${num} enviado no WhatsApp.`);
+      } catch (e) { console.error("orçamento/follow-up:", e instanceof Error ? e.message : e); }
+    }
+  }
 }

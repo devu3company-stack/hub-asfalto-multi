@@ -3,9 +3,10 @@ import { requireModule } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { PageHeader, Badge } from "@/components/ui";
 import ActionForm from "@/components/ActionForm";
-import { configOrcamento, listarOrcamentos } from "@/lib/orcamentos";
+import { configsOrcamento, listarOrcamentos } from "@/lib/orcamentos";
 import { STATUS_ORCAMENTO, brl } from "@/lib/orcamentos/config";
-import { numeroFormatado } from "@/lib/orcamentos/pdf";
+import { numeroExibido, numeroFormatado } from "@/lib/orcamentos/pdf";
+import { nomeLoja } from "@/lib/lojas";
 import { decidir, enviar, recalcular } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +20,8 @@ export default async function Orcamentos({ searchParams }: { searchParams: { s?:
   const u = await requireModule("crm");
   const editor = can(u.role, "crm", "edit");
   const admin = can(u.role, "integracoes", "edit");
-  const [lista, cfg] = await Promise.all([listarOrcamentos(searchParams.s || undefined), configOrcamento()]);
+  const [lista, cfgs] = await Promise.all([listarOrcamentos(searchParams.s || undefined), configsOrcamento()]);
+  const cfg = { ligado: cfgs.some((c) => c.ligado), modo: cfgs.some((c) => c.ligado && c.modo === "aprovar") ? "aprovar" : "automatico" };
   return (
     <>
       <PageHeader title="Orçamentos" subtitle="Feitos pelo agente no WhatsApp: ele pergunta o que falta, o hub calcula preço, estoque e frete e gera o PDF.">
@@ -50,6 +52,8 @@ export default async function Orcamentos({ searchParams }: { searchParams: { s?:
             <li key={o.id} className="card flex flex-col gap-2">
               <div className="flex flex-wrap items-center gap-3">
                 <span className="font-display font-bold">Nº {numeroFormatado(o.numero)}</span>
+                <span className="text-xs rounded-full bg-surface px-2 py-0.5">{nomeLoja(o.loja)}</span>
+                {o.dados.omie && <span className="text-xs rounded-full bg-[#E8F0FB] text-[#1D4E89] px-2 py-0.5">Omie nº {numeroExibido(o.numero, o.dados.omie.numero)}</span>}
                 <Badge tone={TOM[o.status] ?? "gray"}>{STATUS_ORCAMENTO[o.status] ?? o.status}</Badge>
                 <span className="text-sm text-graphite">{o.dados.nome || o.chat || o.dados.email || "Cliente"}{o.chat ? ` · ${o.chat}` : ""}{o.canal === "email" ? ` · por e-mail (${o.dados.email})` : ""}</span>
                 {o.dados.clienteOmie && <span className="text-xs rounded-full bg-[#E8F5EC] text-[#1B6B3A] px-2 py-0.5">Já é cliente no Omie{o.dados.clienteOmie.tags.length ? ` · ${o.dados.clienteOmie.tags.join(", ")}` : ""}</span>}

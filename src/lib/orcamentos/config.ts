@@ -26,7 +26,15 @@ export type ConfigOrcamento = {
   limiteSemAprovacao: number; // total acima disso vai para aprovação (0 = sem limite)
   contaEmail: string | null; // conta de envio do e-mail (vazio = SMTP da loja)
   clientes: ClientesOrcamento;
+  /** Números do WhatsApp em que o agente desta loja responde (vazio = os números que nenhuma outra loja escolheu). */
+  conexoes: string[];
+  /** Lança o orçamento no Omie da loja (pedido de venda na etapa 00 = Orçamento) e usa o número do Omie. */
+  lancarOmie: boolean;
+  /** Mensagem de acompanhamento depois do envio, se o cliente não responder. */
+  followup: FollowupOrcamento;
 };
+
+export type FollowupOrcamento = { ligado: boolean; horas: number; max: number };
 
 export const CONFIG_PADRAO: ConfigOrcamento = {
   ligado: false,
@@ -41,12 +49,20 @@ export const CONFIG_PADRAO: ConfigOrcamento = {
   limiteSemAprovacao: 0,
   contaEmail: null,
   clientes: { usar: true, cadastrar: true, descontoPct: 0, regras: [], vendedorDoCliente: true, checarAtraso: true },
+  conexoes: [],
+  lancarOmie: false,
+  followup: { ligado: false, horas: 1, max: 3 },
 };
 
 export function lerConfig(json: string | null | undefined): ConfigOrcamento {
   try {
     const c = JSON.parse(json || "{}") as Partial<ConfigOrcamento>;
-    return { ...CONFIG_PADRAO, ...c, produtos: Array.isArray(c.produtos) ? c.produtos : [], clientes: { ...CONFIG_PADRAO.clientes, ...(c.clientes ?? {}), regras: Array.isArray(c.clientes?.regras) ? c.clientes.regras : [] } };
+    return {
+      ...CONFIG_PADRAO, ...c, produtos: Array.isArray(c.produtos) ? c.produtos : [],
+      conexoes: Array.isArray(c.conexoes) ? c.conexoes.map(String) : [],
+      lancarOmie: Boolean(c.lancarOmie),
+      followup: { ...CONFIG_PADRAO.followup, ...(c.followup ?? {}) },
+      clientes: { ...CONFIG_PADRAO.clientes, ...(c.clientes ?? {}), regras: Array.isArray(c.clientes?.regras) ? c.clientes.regras : [] } };
   } catch {
     return { ...CONFIG_PADRAO };
   }

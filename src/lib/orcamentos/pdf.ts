@@ -17,6 +17,8 @@ const LINHA = rgb(0.87, 0.87, 0.87);
 
 type Dados = {
   numero: number;
+  /** Número do orçamento no Omie, quando foi lançado lá (vale no lugar do número do hub). */
+  numeroOmie?: string | null;
   data: Date;
   empresa: { nome: string; site: string };
   dados: DadosOrcamento;
@@ -52,10 +54,12 @@ async function logo(pdf: PDFDocument) {
 }
 
 export const numeroFormatado = (n: number) => String(n).padStart(5, "0");
+/** Número que o cliente vê: o do Omie (sem zeros à esquerda), se o orçamento foi lançado lá; senão o do hub. */
+export const numeroExibido = (numero: number, omie?: string | null) => (omie ? omie.replace(/^0+(?=\d)/, "") : numeroFormatado(numero));
 
 export async function gerarPdf(d: Dados): Promise<Buffer> {
   const pdf = await PDFDocument.create();
-  pdf.setTitle(`Orçamento ${numeroFormatado(d.numero)}`);
+  pdf.setTitle(`Orçamento ${numeroExibido(d.numero, d.numeroOmie)}`);
   pdf.setAuthor(d.empresa.nome);
   const reg = await pdf.embedFont(StandardFonts.Helvetica);
   const neg = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -79,7 +83,7 @@ export async function gerarPdf(d: Dados): Promise<Buffer> {
     txt(d.empresa.nome, M, y - 30, { f: neg, t: 18 });
   }
   direita("ORÇAMENTO", W - M, y - 14, { f: neg, t: 16, c: LARANJA });
-  direita(`Nº ${numeroFormatado(d.numero)}`, W - M, y - 30, { f: neg, t: 12 });
+  direita(`Nº ${numeroExibido(d.numero, d.numeroOmie)}`, W - M, y - 30, { f: neg, t: 12 });
   direita(`Emitido em ${d.data.toLocaleDateString("pt-BR")}`, W - M, y - 44, { t: 9, c: CINZA });
   const validade = new Date(d.data.getTime() + d.cfg.validadeDias * 86400_000);
   direita(`Válido até ${validade.toLocaleDateString("pt-BR")}`, W - M, y - 56, { t: 9, c: CINZA });
