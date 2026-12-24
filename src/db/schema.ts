@@ -773,6 +773,8 @@ export type DadosOrcamento = {
   produtoId?: string | null; quantidade?: number | null; areaM2?: number | null;
   entrega?: "entrega" | "retirada" | null; cep?: string | null; cidade?: string | null;
   nome?: string | null; documento?: string | null; email?: string | null; semEmail?: boolean;
+  /** Empresa (CNPJ): nome da pessoa que está conversando em nome dela. */
+  contato?: string | null;
   ultimaPergunta?: string | null; perguntas?: number;
   /** Pedido que chegou por e-mail: telefone lido no texto e a troca de e-mails (para ler as respostas e responder na mesma conversa). */
   telefone?: string | null;
@@ -781,7 +783,7 @@ export type DadosOrcamento = {
   /** Já procurou no Omie com estes dados (para não procurar de novo a cada mensagem). */
   buscaOmie?: string | null;
   /** Cliente cadastrado no Omie por este orçamento; já pediu o CPF/CNPJ uma vez. */
-  clienteNovo?: boolean; pediuDocumento?: boolean;
+  clienteNovo?: boolean; pediuDocumento?: boolean; pediuContato?: boolean;
   emails?: { deCliente: boolean; texto: string; assunto: string; messageId: string | null; em: string }[];
   /** Orçamento lançado no Omie da loja (etapa 00): código e número do Omie e o total lançado. */
   omie?: { codigo: string; numero: string | null; total: number } | null;

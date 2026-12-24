@@ -98,7 +98,7 @@ export async function gerarPdf(d: Dados): Promise<Buffer> {
   txt("CLIENTE", M, y, { f: neg, t: 8, c: CINZA });
   txt("ENTREGA", W / 2 + 10, y, { f: neg, t: 8, c: CINZA });
   y -= 14;
-  const cli = [d.dados.nome || "Cliente", docFmt && `${doc.length === 14 ? "CNPJ" : "CPF"} ${docFmt}`, d.telefone && `WhatsApp ${d.telefone}`, d.dados.email].filter(Boolean) as string[];
+  const cli = [d.dados.nome || "Cliente", docFmt && `${doc.length === 14 ? "CNPJ" : "CPF"} ${docFmt}`, d.dados.contato && `A/C ${d.dados.contato}`, d.telefone && `WhatsApp ${d.telefone}`, d.dados.email].filter(Boolean) as string[];
   const ent = d.dados.entrega === "retirada"
     ? ["Retirada na fábrica", ...(d.cfg.retirada ? quebrar(d.cfg.retirada, reg, 10, W / 2 - M - 10) : [])]
     : [`CEP ${(d.dados.cep ?? "").replace(/(\d{5})(\d{3})/, "$1-$2")}${d.dados.cidade ? ` - ${d.dados.cidade}` : ""}`, d.freteInfo ?? ""].filter(Boolean);

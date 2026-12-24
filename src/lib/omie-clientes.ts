@@ -167,7 +167,7 @@ export async function usuarioDoVendedor(email: string | null | undefined) {
 
 
 /** Cadastra (ou atualiza, pelo CPF/CNPJ) o cliente no Omie e na cópia local. */
-export async function cadastrarClienteOmie(loja: LojaId, c: { nome: string; documento: string; email: string | null; telefone: string | null; cep: string | null; cidade: string | null }) {
+export async function cadastrarClienteOmie(loja: LojaId, c: { nome: string; documento: string; email: string | null; telefone: string | null; cep: string | null; cidade: string | null; contato?: string | null }) {
   const { cfg, destino } = await omieDaLoja(loja);
   if (!cfg) throw new Error("Omie não conectado");
   const doc = dig(c.documento);
@@ -178,7 +178,7 @@ export async function cadastrarClienteOmie(loja: LojaId, c: { nome: string; docu
   const r = await call<{ codigo_cliente_omie: number }>(cfg, "geral/clientes/", "UpsertClienteCpfCnpj", {
     cnpj_cpf: doc, razao_social: c.nome.slice(0, 60), nome_fantasia: c.nome.slice(0, 100), email: c.email ?? "",
     pessoa_fisica: doc.length === 11 ? "S" : "N", telefone1_ddd: tel.slice(0, 2), telefone1_numero: tel.slice(2),
-    cep: dig(c.cep), cidade: c.cidade ?? "", codigo_pais: "1058", tags: [{ tag: "Orçamento pelo hub" }],
+    cep: dig(c.cep), cidade: c.cidade ?? "", codigo_pais: "1058", ...(c.contato && doc.length === 14 ? { contato: c.contato.slice(0, 100) } : {}), tags: [{ tag: "Orçamento pelo hub" }],
   });
   const codigo = String(r.codigo_cliente_omie);
   const linha = { id: `${destino}:${codigo}`, loja: destino, codigo, documento: doc, nome: c.nome.slice(0, 120), email: c.email?.toLowerCase() ?? null,

@@ -157,7 +157,7 @@ async function tratarEmail(cx: Caixa, m: ParsedMail) {
   } else {
     if (!(await ehCotacao(assunto, texto))) return;
     const nome = remetente?.name && !remetente.name.includes("@") ? remetente.name.trim().slice(0, 80) : null;
-    const [o] = await db.insert(O).values({ loja: cx.loja, canal: "email", status: "coletando", dados: { email: de, nome, perguntas: 0, emails: [msg] } }).returning({ id: O.id });
+    const [o] = await db.insert(O).values({ loja: cx.loja, canal: "email", status: "coletando", dados: { email: de, nome, contato: nome || null, perguntas: 0, emails: [msg] } }).returning({ id: O.id });
     id = o.id;
   }
   const { continuarOrcamentoEmail } = await import("./index");

@@ -55,6 +55,14 @@ export async function lerPdf(arquivo: string) { return readFile(path.join(pasta(
 
 export const INTENCAO = /or[çc]amento|cota[çc][ãa]o|\bcotar\b|pre[çc]o|quanto (custa|sai|fica|[ée]|que [ée])\b|qual (o|é o|e o) valor|valor (do|da|de|dos|das)\b|tabela de pre|\bpre[çc]os\b/i;
 const soDig = (s?: string | null) => String(s ?? "").replace(/\D/g, "");
+/** É empresa quando o documento é CNPJ. */
+const ehEmpresa = (d: DadosOrcamento) => soDig(d.documento).length === 14;
+/** Como chamar a pessoa: o nome de quem conversa (empresa) ou o primeiro nome (pessoa física). Vazio quando não sabe. */
+export const primeiroNome = (d: DadosOrcamento) => {
+  const n = d.contato || (ehEmpresa(d) ? "" : d.nome) || "";
+  const p = n.trim().split(/\s+/)[0] ?? "";
+  return p ? p[0].toUpperCase() + p.slice(1).toLowerCase() : "";
+};
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 
 /**
@@ -78,7 +86,7 @@ export async function orcamentoDaMensagem(conexaoId: string, chat: string, texto
 
 type Extraido = {
   produto_id?: string | null; quantidade?: number | null; area_m2?: number | null; entrega?: string | null; cep?: string | null;
-  cidade?: string | null; nome?: string | null; documento?: string | null; email?: string | null; sem_email?: boolean; quer_humano?: boolean; desistiu?: boolean;
+  cidade?: string | null; nome?: string | null; contato?: string | null; documento?: string | null; email?: string | null; sem_email?: boolean; quer_humano?: boolean; desistiu?: boolean;
 };
 
 async function produtosDoAgente(cfg: ConfigOrcamento) {
@@ -115,7 +123,7 @@ async function extrair(cfg: ConfigOrcamento, dados: DadosOrcamento, lista: Await
       `Produtos que podem ser orçados (use o id exato; se o cliente responder com o número da lista, use o produto desse número):\n${produtosTxt}\n` +
       `Dados já anotados: ${JSON.stringify(dados)}. A última pergunta feita foi sobre: ${dados.ultimaPergunta ?? "nada ainda"}.\n` +
       "Campos: produto_id (string|null), quantidade (número de unidades|null), area_m2 (número|null, quando o cliente der a área em vez da quantidade), " +
-      "entrega (\"entrega\"|\"retirada\"|null), cep (8 dígitos|null), cidade (string|null), nome (nome da pessoa ou empresa|null), documento (CPF ou CNPJ só dígitos|null), " +
+      "entrega (\"entrega\"|\"retirada\"|null), cep (8 dígitos|null), cidade (string|null), nome (nome da pessoa ou da empresa que vai no orçamento|null), contato (nome da PESSOA que está conversando, quando o orçamento é para uma empresa; nunca o nome da empresa|null), documento (CPF ou CNPJ só dígitos|null), " +
       "email (string|null), sem_email (true se ele disse que não quer por e-mail), quer_humano (true se pediu para falar com uma pessoa, reclamou ou pediu condição especial/desconto), " +
       "desistiu (true se disse que não quer mais o orçamento).";
     const j = await extrairJson<Extraido>(provider, iaCfg, system, msgs.map((m) => `${m.fromMe ? "Atendente" : "Cliente"}: ${m.text}`).join("\n")).catch(() => null);
@@ -127,6 +135,7 @@ async function extrair(cfg: ConfigOrcamento, dados: DadosOrcamento, lista: Await
       if (soDig(j.cep).length === 8) novo.cep = soDig(j.cep);
       if (j.cidade) novo.cidade = String(j.cidade).slice(0, 60);
       if (j.nome && String(j.nome).trim().length >= 2) novo.nome = String(j.nome).trim().slice(0, 80);
+      if (j.contato && String(j.contato).trim().length >= 2) novo.contato = String(j.contato).trim().slice(0, 60);
       const d = j.documento ? acharDocumento(String(j.documento)) : null;
       if (d) novo.documento = d.numero;
       if (j.email && emailValido(String(j.email).trim().toLowerCase())) novo.email = String(j.email).trim().toLowerCase();
@@ -167,6 +176,12 @@ async function extrair(cfg: ConfigOrcamento, dados: DadosOrcamento, lista: Await
     case "email":
       if (!novo.email && /\bn[ãa]o\b|dispenso|s[óo] (pelo|no) (whats|zap)/.test(ult)) novo.semEmail = true;
       break;
+    case "contato":
+      if (!novo.contato) {
+        const n = ultima.replace(/^(sou (o|a)|aqui [ée] (o|a)|meu nome [ée]|[ée] (o|a)|fala com (o|a)|com (o|a))\s+/i, "").replace(/[^\p{L}\s'-]/gu, " ").replace(/\s+/g, " ").trim();
+        if (n.length >= 2 && n.length <= 60 && !/\d/.test(ultima)) novo.contato = n;
+      }
+      break;
     case "nome":
       if (!novo.nome && !iaCfg) {
         const n = ultima.replace(/\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}|\d{3}\.?\d{3}\.?\d{3}-?\d{2}/g, "").replace(/[^\p{L}\s.&-]/gu, " ").replace(/\s+/g, " ").trim();
@@ -188,6 +203,8 @@ function proximaPergunta(cfg: ConfigOrcamento, d: DadosOrcamento, rendimento: nu
   if (!d.nome) return "nome";
   // Para cadastrar no Omie antes do orçamento é preciso o CPF/CNPJ: pede uma vez; se não vier, segue e o vendedor completa.
   if (cfg.clientes.usar && cfg.clientes.cadastrar && !d.clienteOmie && !d.documento && d.ultimaPergunta !== "documento" && !d.pediuDocumento) return "documento";
+  // Empresa (CNPJ): o nome é o da empresa; pergunta com quem está falando (uma vez).
+  if (ehEmpresa(d) && !d.contato && !d.pediuContato) return "contato";
   if (!d.email && !d.semEmail) return "email";
   return null;
 }
@@ -204,6 +221,7 @@ function textoPergunta(qual: string, lista: Awaited<ReturnType<typeof produtosDo
     case "cep": return "Qual o CEP do local de entrega?";
     case "nome": return "Para o orçamento, me passa seu nome (ou o nome da empresa) e, se tiver, o CPF ou CNPJ.";
     case "documento": return "Para emitir o orçamento em seu nome, me passa o CPF ou o CNPJ, por favor.";
+    case "contato": return "E com quem eu estou falando? Me diz seu nome, por favor.";
     case "email": return "Quer receber o orçamento também por e-mail? Se sim, me manda o e-mail. Se não precisar, é só responder \"não\".";
     default: return "";
   }
@@ -223,7 +241,11 @@ async function verCliente(cfg: ConfigOrcamento, loja: string, dados: DadosOrcame
   const c = await acharClienteOmie(lojaValida(loja), { documento: dados.documento, email: dados.email, telefone }).catch((e) => { console.error("orçamento/Omie:", e instanceof Error ? e.message : e); return null; });
   if (!c) return;
   dados.clienteOmie = { codigo: c.codigo, nome: c.nome, tags: c.tags, vendedorEmail: c.vendedorEmail };
-  if (!dados.nome) dados.nome = c.nome;
+  if (soDig(c.documento).length === 14) {
+    // Empresa: o orçamento sai no nome do cadastro; o nome que a pessoa deu é de quem está conversando.
+    if (dados.nome && dados.nome !== c.nome && !dados.contato) dados.contato = dados.nome;
+    dados.nome = c.nome;
+  } else if (!dados.nome) dados.nome = c.nome;
   if (!dados.documento && c.documento) dados.documento = c.documento;
   if (!dados.email && !dados.semEmail && c.email) dados.email = c.email;
   if (!dados.cidade && c.cidade) dados.cidade = c.cidade;
@@ -272,9 +294,10 @@ export async function continuarOrcamento(id: string, extra: { vendedorId?: strin
     const qual = proximaPergunta(cfg, dados, rend);
     if (qual) {
       const intro = (dados.perguntas ?? 0) > 0 ? "" : dados.clienteOmie
-        ? `Oi, ${(dados.nome ?? "").split(" ")[0]}! Que bom falar com você de novo. Vou montar seu orçamento agora mesmo. `
+        ? (primeiroNome(dados) ? `Oi, ${primeiroNome(dados)}! Que bom falar com você de novo. ` : `Olá! Que bom falar com a ${dados.nome} de novo. `) + "Vou montar seu orçamento agora mesmo. "
         : "Oi! Vou montar seu orçamento agora mesmo. ";
       if (qual === "documento") dados.pediuDocumento = true;
+      if (qual === "contato") dados.pediuContato = true;
       dados.ultimaPergunta = qual;
       dados.perguntas = (dados.perguntas ?? 0) + 1;
       await db.update(O).set({ dados, updatedAt: new Date() }).where(eq(O.id, id));
@@ -347,8 +370,9 @@ export async function continuarOrcamentoEmail(id: string, perguntar: boolean) {
     dados.perguntas = (dados.perguntas ?? 0) + 1;
     dados.ultimaPergunta = faltando[0];
     if (faltando.includes("documento")) dados.pediuDocumento = true;
+    if (faltando.includes("contato")) dados.pediuContato = true;
     await db.update(O).set({ dados, updatedAt: new Date() }).where(eq(O.id, id));
-    const ok = await responder(`Olá${dados.nome ? `, ${dados.nome.split(" ")[0]}` : ""}! Obrigado pelo contato. Para montar seu orçamento, preciso só destas informações:\n\n${perguntas.join("\n\n")}\n\nÉ só responder este e-mail.`);
+    const ok = await responder(`Olá${primeiroNome(dados) ? `, ${primeiroNome(dados)}` : ""}! Obrigado pelo contato. Para montar seu orçamento, preciso só destas informações:\n\n${perguntas.join("\n\n")}\n\nÉ só responder este e-mail.`);
     if (!ok) return paraVendedor(`Faltam dados (${faltando.join(", ")}) e a resposta automática falhou`, dados);
     return;
   }
@@ -375,7 +399,7 @@ export async function montarOrcamento(id: string, extra: { vendedorId?: string |
     if (!d.documento) pend.push("Cliente sem CPF/CNPJ: não deu para cadastrar no Omie");
     else {
       try {
-        const c = await cadastrarClienteOmie(lojaValida(o.loja), { nome: d.nome ?? "Cliente", documento: d.documento, email: d.email ?? null, telefone: o.chat ?? d.telefone ?? null, cep: d.cep ?? null, cidade: d.cidade ?? null });
+        const c = await cadastrarClienteOmie(lojaValida(o.loja), { nome: d.nome ?? "Cliente", documento: d.documento, email: d.email ?? null, telefone: o.chat ?? d.telefone ?? null, cep: d.cep ?? null, cidade: d.cidade ?? null, contato: d.contato ?? null });
         d.clienteOmie = { codigo: c.codigo, nome: c.nome, tags: c.tags, vendedorEmail: c.vendedorEmail };
         d.clienteNovo = c.novo;
         await db.update(O).set({ dados: d }).where(eq(O.id, o.id));
@@ -451,10 +475,10 @@ export async function montarOrcamento(id: string, extra: { vendedorId?: string |
   if (negociacaoId) await registrar(negociacaoId, null, "nota", `Orçamento nº ${numeroExibido(o.numero, d.omie?.numero)}${d.omie ? " (Omie)" : ""} (${brl(total)}) aguardando aprovação: ${pend.join("; ")}.`);
   if (o.canal === "email" && o.status === "coletando" && d.email) {
     const { responderCliente } = await import("./email");
-    await responderCliente(o.id, `Obrigado${d.nome ? `, ${d.nome.split(" ")[0]}` : ""}! Já recebi tudo. Um vendedor vai conferir os valores e o frete e te envio o orçamento em seguida por aqui.`).catch(() => {});
+    await responderCliente(o.id, `Obrigado${primeiroNome(d) ? `, ${primeiroNome(d)}` : ""}! Já recebi tudo. Um vendedor vai conferir os valores e o frete e te envio o orçamento em seguida por aqui.`).catch(() => {});
   } else if (o.chat && o.conexaoId && o.status === "coletando") {
     const { sendMessage } = await import("../whatsapp/service");
-    await sendMessage(o.chat, `Prontinho${d.nome ? `, ${d.nome.split(" ")[0]}` : ""}! Um vendedor vai conferir os valores e te envio o orçamento em seguida por aqui.`, "ia", { conexao: o.conexaoId });
+    await sendMessage(o.chat, `Prontinho${primeiroNome(d) ? `, ${primeiroNome(d)}` : ""}! Um vendedor vai conferir os valores e te envio o orçamento em seguida por aqui.`, "ia", { conexao: o.conexaoId });
   }
   return null;
 }
@@ -469,7 +493,7 @@ export async function enviarOrcamento(id: string, userId: string | null) {
   const num = numeroExibido(o.numero, o.dados.omie?.numero);
   const validade = new Date(Date.now() + cfg.validadeDias * 86400_000).toLocaleDateString("pt-BR");
   const linhas = [
-    `Segue seu orçamento nº ${num}${o.dados.nome ? `, ${o.dados.nome.split(" ")[0]}` : ""}:`,
+    `Segue seu orçamento nº ${num}${primeiroNome(o.dados) ? `, ${primeiroNome(o.dados)}` : ""}:`,
     "",
     ...o.itens.map((i) => `• ${i.quantidade} ${(i.unidade ?? "un").toLowerCase()} de ${i.descricao}: ${brl(i.total)}${i.descontoPct ? ` (${i.descontoPct}% de desconto)` : ""}`),
     o.dados.entrega === "retirada" ? "• Retirada na fábrica" : `• Frete: ${o.frete ? brl(o.frete) : "a confirmar"}${o.freteInfo ? ` (${o.freteInfo})` : ""}`,
@@ -533,7 +557,7 @@ async function negociacaoDoOrcamento(o: typeof schema.orcamentos.$inferSelect, t
     if (!etapa) return null;
     const [{ m }] = await db.select({ m: sql<number>`coalesce(max(${N.ordem}), 0)` }).from(N).where(eq(N.etapaId, etapa.id));
     const [n] = await db.insert(N).values({
-      funilId: funil.id, etapaId: etapa.id, titulo: `${d.nome || tel || "Cliente"} — Orçamento`, loja: o.loja, contato: d.nome ?? null,
+      funilId: funil.id, etapaId: etapa.id, titulo: `${d.nome || tel || "Cliente"} — Orçamento`, loja: o.loja, contato: d.contato ?? d.nome ?? null,
       telefone: tel || null, documento: d.documento ?? null, email: d.email ?? null, fonte: o.canal === "email" ? "Outro" : "WhatsApp",
       valor: total, ordem: Number(m) + 1, responsavelId: vendedorId,
     }).returning({ id: N.id });
@@ -545,7 +569,7 @@ async function negociacaoDoOrcamento(o: typeof schema.orcamentos.$inferSelect, t
       ...(vendedorId ? { responsavelId: sql`coalesce(${N.responsavelId}, ${vendedorId})` } : {}),
       ...(d.documento ? { documento: sql`coalesce(${N.documento}, ${d.documento})` } : {}),
       ...(d.email ? { email: sql`coalesce(${N.email}, ${d.email})` } : {}),
-      ...(d.nome ? { contato: sql`coalesce(${N.contato}, ${d.nome})` } : {}),
+      ...(d.contato || d.nome ? { contato: sql`coalesce(${N.contato}, ${d.contato ?? d.nome})` } : {}),
     }).where(eq(N.id, nid));
   }
   return nid;
@@ -611,7 +635,7 @@ export async function acompanharOrcamentos() {
       if (respondeu) continue;
       const num = numeroExibido(o.numero, o.dados.omie?.numero);
       const validade = new Date((o.enviadoEm ?? o.updatedAt).getTime() + cfg.validadeDias * 86400_000).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
-      const texto = TEXTOS_FOLLOWUP[Math.min(feitos, TEXTOS_FOLLOWUP.length - 1)]((o.dados.nome ?? "").split(" ")[0], num, validade);
+      const texto = TEXTOS_FOLLOWUP[Math.min(feitos, TEXTOS_FOLLOWUP.length - 1)](primeiroNome(o.dados), num, validade);
       // Marca antes de enviar: se o envio travar, não repete a mesma mensagem no minuto seguinte.
       await db.update(O).set({ dados: { ...o.dados, followups: feitos + 1, ultimoFollowup: new Date().toISOString() } }).where(eq(O.id, o.id));
       try {
