@@ -16,7 +16,9 @@ export async function POST(req: NextRequest) {
   let loja: LojaId | null = null;
   for (const l of LOJAS) {
     const cfg = await getConfig(chaveLoja("shopify", l.id));
-    if (cfg?.webhookSecret && verifyShopifyWebhook(raw, req.headers.get("x-shopify-hmac-sha256"), cfg.webhookSecret)) { loja = l.id; break; }
+    // App do Dev Dashboard assina os webhooks com o Client secret; app antigo, com o segredo próprio.
+    const segredo = cfg?.webhookSecret || cfg?.clientSecret;
+    if (segredo && verifyShopifyWebhook(raw, req.headers.get("x-shopify-hmac-sha256"), segredo)) { loja = l.id; break; }
   }
   if (!loja) return NextResponse.json({ error: "assinatura inválida" }, { status: 401 });
   let payload: unknown;

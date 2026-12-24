@@ -3,6 +3,7 @@ import { and, desc, eq, inArray, lt } from "drizzle-orm";
 import { db, schema } from "./db";
 import { dispararDepois } from "./automacoes/motor";
 import { call } from "./integrations/omie";
+import { shopifyFetch } from "./integrations/shopify";
 import { getConfig, type Config } from "./integrations/store";
 import { getSetting } from "./settings";
 import { chaveLoja, LOJAS, nomeLoja, type LojaId } from "./lojas";
@@ -163,7 +164,7 @@ export async function importarPedidos(loja: LojaId, dias = 30) {
   let url: string | null = `https://${shop}/admin/api/${cfg.apiVersion || "2025-01"}/orders.json?status=any&limit=250&created_at_min=${new Date(Date.now() - dias * 86400_000).toISOString()}`;
   let n = 0;
   for (let i = 0; url && i < 40; i++) {
-    const res: Response = await fetch(url, { headers: { "X-Shopify-Access-Token": cfg.accessToken }, cache: "no-store" });
+    const res: Response = await shopifyFetch(cfg, url);
     if (!res.ok) throw new Error(`Shopify respondeu ${res.status}`);
     const { orders } = (await res.json()) as { orders: PedidoShopify[] };
     for (const o of orders) {

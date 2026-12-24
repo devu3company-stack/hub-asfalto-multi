@@ -1,5 +1,5 @@
 import "server-only";
-import { createHmac, timingSafeEqual } from "crypto";
+import { createHash, createHmac, timingSafeEqual } from "crypto";
 import type { Config } from "./store";
 import type { CheckoutShopify } from "../carrinhos-dados";
 
@@ -8,17 +8,52 @@ function base(cfg: Config) {
   return `https://${shop}/admin/api/${cfg.apiVersion || "2025-01"}`;
 }
 
-async function get<T>(cfg: Config, path: string): Promise<T> {
-  const res = await fetch(base(cfg) + path, {
-    headers: { "X-Shopify-Access-Token": cfg.accessToken },
+/*
+ * Token da Admin API. Dois jeitos:
+ * - app antigo (criado no admin da loja até 2025): token fixo "shpat_..." em accessToken;
+ * - app do Dev Dashboard (obrigatório desde 01/01/2026): Client ID + Client secret. O token sai pelo
+ *   client credentials grant e vale 24 h, então o hub pede outro sozinho antes de vencer.
+ */
+const tokens = new Map<string, { token: string; vence: number }>();
+const lojaDe = (cfg: Config) => cfg.shop.replace(/^https?:\/\//, "").replace(/\/$/, "");
+
+export async function tokenShopify(cfg: Config, renovar = false): Promise<string> {
+  if (!cfg.clientId || !cfg.clientSecret) return cfg.accessToken;
+  const chave = `${lojaDe(cfg)}|${cfg.clientId}|${createHash("sha256").update(cfg.clientSecret).digest("hex").slice(0, 12)}`;
+  const atual = tokens.get(chave);
+  if (!renovar && atual && atual.vence > Date.now() + 10 * 60_000) return atual.token;
+  const res = await fetch(`https://${lojaDe(cfg)}/admin/oauth/access_token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "client_credentials", client_id: cfg.clientId, client_secret: cfg.clientSecret }),
     cache: "no-store",
   });
+  const j = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string; error_description?: string };
+  if (!res.ok || !j.access_token) {
+    const motivo = j.error === "shop_not_permitted" ? "o app precisa estar na mesma organização da loja no Dev Dashboard" : j.error_description || j.error || `status ${res.status}`;
+    throw new Error(`Shopify não liberou o token (${motivo}).`);
+  }
+  tokens.set(chave, { token: j.access_token, vence: Date.now() + (Number(j.expires_in) || 86399) * 1000 });
+  return j.access_token;
+}
+
+/** fetch na Admin API com o token certo; se vier 401 com app do Dev Dashboard, pede um token novo e tenta de novo uma vez. */
+export async function shopifyFetch(cfg: Config, url: string, init: RequestInit = {}) {
+  const faz = async (renovar: boolean) => fetch(url, { ...init, headers: { ...(init.headers as Record<string, string> | undefined), "X-Shopify-Access-Token": await tokenShopify(cfg, renovar) }, cache: "no-store" });
+  const r = await faz(false);
+  if (r.status === 401 && cfg.clientId && cfg.clientSecret) return faz(true);
+  if (r.status === 401) throw new Error("Shopify respondeu 401: o token da Admin API foi revogado ou é de um app antigo. Use o Client ID e o Client secret do app do Dev Dashboard em Integrações.");
+  return r;
+}
+
+async function get<T>(cfg: Config, path: string): Promise<T> {
+  const res = await shopifyFetch(cfg, base(cfg) + path);
   if (!res.ok) throw new Error(`Shopify respondeu ${res.status}`);
   return res.json();
 }
 
 export async function testShopify(cfg: Config) {
-  if (!cfg.shop || !cfg.accessToken) throw new Error("Informe a loja e o token.");
+  if (!cfg.shop || !(cfg.accessToken || (cfg.clientId && cfg.clientSecret))) throw new Error("Informe a loja e o Client ID + Client secret do app (ou o token antigo).");
   const r = await get<{ shop: { name: string } }>(cfg, "/shop.json");
   return `Conectado à loja ${r.shop.name}.`;
 }
@@ -41,7 +76,7 @@ export function verifyShopifyWebhook(rawBody: string, hmacHeader: string | null,
 async function* paginas<T>(cfg: Config, path: string, chave: string): AsyncGenerator<T[]> {
   let url: string | null = base(cfg) + path;
   for (let i = 0; url && i < 200; i++) {
-    const res: Response = await fetch(url, { headers: { "X-Shopify-Access-Token": cfg.accessToken }, cache: "no-store" });
+    const res: Response = await shopifyFetch(cfg, url);
     if (res.status === 429) { await new Promise((r) => setTimeout(r, 2000)); i--; continue; }
     if (!res.ok) throw new Error(`Shopify respondeu ${res.status}`);
     const data = (await res.json()) as Record<string, T[]>;
@@ -75,11 +110,10 @@ export async function* pedidosShopify(cfg: Config, desde: Date) {
 
 export async function gql<T>(cfg: Config, query: string, variables: Record<string, unknown> = {}): Promise<T> {
   for (let tentativa = 0; tentativa < 4; tentativa++) {
-    const res = await fetch(`${base(cfg)}/graphql.json`, {
+    const res = await shopifyFetch(cfg, `${base(cfg)}/graphql.json`, {
       method: "POST",
-      headers: { "X-Shopify-Access-Token": cfg.accessToken, "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ query, variables }),
-      cache: "no-store",
     });
     if (res.status === 429) { await new Promise((r) => setTimeout(r, 2000)); continue; }
     if (!res.ok) throw new Error(`Shopify respondeu ${res.status}`);

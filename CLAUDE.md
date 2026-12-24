@@ -233,7 +233,7 @@ Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
 5. Sistema de SEO (escopo não definido).
 6. Orçamentos por e-mail: **feito** com Gmail + senha de app (as duas contas são @gmail.com). Falta conectar as contas reais em Integrações.
 7. Documento das integrações: **feito** em `docs/conectar-integracoes.md`.
-8. Versões de API e apps externos (visto em 12/2026): Google Ads `v21` (padrão do código) desligado em 05/08/2026; Meta `v21.0` sai em 21/01/2027; Shopify não cria mais app com token fixo desde 01/01/2026 (loja nova precisa de ajuste no hub).
+8. Versões de API e apps externos (visto em 12/2026): Google Ads `v21` (padrão do código) desligado em 05/08/2026; Meta `v21.0` sai em 21/01/2027; Shopify não cria mais app com token fixo desde 01/01/2026: **feito** — Integrações aceita Client ID + Client secret do app do Dev Dashboard (`tokenShopify`/`shopifyFetch` em `integrations/shopify.ts`, client credentials grant, token de 24 h renovado sozinho e de novo em 401; webhooks conferidos com o Client secret). Só funciona se o app e a loja estiverem na mesma organização do Dev Dashboard.
 
 ## Regras de trabalho
 - Nunca commitar `.env`, tokens ou senhas, nem repetir credenciais em respostas.

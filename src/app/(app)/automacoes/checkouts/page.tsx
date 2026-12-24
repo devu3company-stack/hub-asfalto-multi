@@ -6,7 +6,7 @@ import { getConfig } from "@/lib/integrations/store";
 import { lerAutomacao } from "@/lib/email/automacoes";
 import { inicioDeHojeSP } from "@/lib/carrinhos-dados";
 import { resumoGatilho } from "@/lib/automacoes/definicoes";
-import { chaveLoja, lojaValida } from "@/lib/lojas";
+import { chaveLoja, LOJAS, lojaValida, temShopify } from "@/lib/lojas";
 import { PageHeader, Badge } from "@/components/ui";
 import ActionForm from "@/components/ActionForm";
 import LojaTabs from "@/components/LojaTabs";
@@ -20,7 +20,7 @@ const ENVIO: Record<string, string> = { fila: "na fila", enviado: "enviado", err
 
 export default async function Checkouts({ searchParams }: { searchParams: { loja?: string } }) {
   await requireModule("automacoes", "edit");
-  const loja = lojaValida(searchParams.loja);
+  const loja = lojaValida(searchParams.loja ?? LOJAS.find((l) => l.shopify)?.id);
   const K = schema.carrinhos, W = schema.webhookEvents, A = schema.automacoes, X = schema.automacaoExecucoes, E = schema.emailEnvios;
   const [shopify, email, ultimoAviso, regras, lista] = await Promise.all([
     getConfig(chaveLoja("shopify", loja)),
@@ -46,7 +46,7 @@ export default async function Checkouts({ searchParams }: { searchParams: { loja
 
       <section className="card flex flex-col gap-2 text-sm">
         <h2 className="font-display font-bold text-lg">Por que pode não ter rodado</h2>
-        <p className="flex flex-wrap items-center gap-2"><Badge tone={shopify ? "green" : "red"}>{shopify ? "OK" : "Atenção"}</Badge>{shopify ? "Shopify conectada." : <>Shopify desta loja não conectada em <Link href="/integracoes" className="underline font-semibold">Integrações</Link>.</>}</p>
+        <p className="flex flex-wrap items-center gap-2"><Badge tone={shopify ? "green" : "red"}>{shopify ? "OK" : "Atenção"}</Badge>{shopify ? "Shopify conectada." : !temShopify(loja) ? "Esta loja não vende pela Shopify (só landing page e site)." : <>Shopify desta loja não conectada em <Link href="/integracoes" className="underline font-semibold">Integrações</Link>.</>}</p>
         <p className="flex flex-wrap items-center gap-2"><Badge tone={ultimoAviso ? "green" : "red"}>{ultimoAviso ? "OK" : "Atenção"}</Badge>
           {ultimoAviso ? `Último aviso de checkout recebido da Shopify: ${hora(ultimoAviso.createdAt)}.` : <>A Shopify nunca avisou o hub de um checkout. Crie os webhooks em <Link href={`/pedidos?loja=${loja}`} className="underline font-semibold">Pedidos</Link> e confira o segredo em Integrações.</>}</p>
         <p className="flex flex-wrap items-center gap-2"><Badge tone={email.ativo ? "green" : "gray"}>{email.ativo ? "Ligada" : "Desligada"}</Badge>
