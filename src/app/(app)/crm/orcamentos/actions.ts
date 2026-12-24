@@ -27,7 +27,7 @@ export async function salvarConfig(_p: FormMsg, f: FormData): Promise<FormMsg> {
     modo: f.get("modo") === "automatico" ? "automatico" : "aprovar",
     loja: f.get("loja") === "lojadoasfalto" ? "lojadoasfalto" : "asfaltomulti",
     validadeDias: Math.min(90, Math.max(1, Math.round(num(f, "validadeDias")) || 7)),
-    prazo: txt(f, "prazo"), pagamento: txt(f, "pagamento"), observacoes: txt(f, "observacoes"), retirada: txt(f, "retirada"), cepOrigem: txt(f, "cepOrigem").replace(/\D/g, "").slice(0, 8),
+    prazo: txt(f, "prazo"), pagamento: txt(f, "pagamento"), observacoes: txt(f, "observacoes"), retirada: txt(f, "retirada"), freteSemCotacao: f.get("freteSemCotacao") === "combinar" ? "combinar" : "aprovar", cepOrigem: txt(f, "cepOrigem").replace(/\D/g, "").slice(0, 8),
     limiteSemAprovacao: Math.max(0, num(f, "limite")),
     contaEmail: txt(f, "contaEmail") || null,
     clientes: {

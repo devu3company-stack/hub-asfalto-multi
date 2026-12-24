@@ -66,6 +66,7 @@ export default async function ConfigOrcamento() {
             <input id="cepOrigem" name="cepOrigem" defaultValue={c.cepOrigem ?? ""} inputMode="numeric" className="input" placeholder={cep ? `Vazio = ${cep} (Fretes)` : "Ex.: 13800-000"} />
             <p className="text-xs text-graphite-muted mt-1">De onde sai a carga para o cálculo do frete (ex.: a usina).</p>
           </div>
+          <label className="flex items-center gap-2 text-sm min-h-[44px]"><input type="checkbox" name="freteSemCotacao" value="combinar" defaultChecked={c.freteSemCotacao === "combinar"} className="w-5 h-5 accent-[#E87722]" />Se nenhuma transportadora atender o CEP, mandar o orçamento com &quot;frete a combinar&quot; (sem isso, vai para aprovação)</label>
           <h2 className="font-display font-bold text-lg mt-2">Quem já é cliente no Omie</h2>
           <p className="text-sm text-graphite">O agente procura a pessoa no cadastro de clientes do Omie pelo telefone do WhatsApp, pelo e-mail ou pelo CPF/CNPJ. Se achar, usa os dados do cadastro e não pergunta de novo.</p>
           <label className="flex items-center gap-2 text-sm min-h-[44px]"><input type="checkbox" name="cli_usar" value="sim" defaultChecked={c.clientes.usar} className="w-5 h-5 accent-[#E87722]" />Procurar no Omie se já é cliente</label>

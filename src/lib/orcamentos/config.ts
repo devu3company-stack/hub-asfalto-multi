@@ -22,6 +22,7 @@ export type ConfigOrcamento = {
   observacoes: string; // aparece no rodapé do PDF (ex.: impostos)
   retirada: string; // endereço para retirada (vazio = só entrega)
   cepOrigem?: string; // CEP de onde saem os produtos do agente (ex.: a usina); vazio = o de Fretes
+  freteSemCotacao?: "aprovar" | "combinar"; // sem transportadora para o CEP: vai para aprovação ou sai com "frete a combinar"
   limiteSemAprovacao: number; // total acima disso vai para aprovação (0 = sem limite)
   contaEmail: string | null; // conta de envio do e-mail (vazio = SMTP da loja)
   clientes: ClientesOrcamento;

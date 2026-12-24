@@ -171,3 +171,15 @@ export async function lerCaixasCotacao() {
   ultimaLeitura = Date.now();
   for (const cx of await caixas()) await lerCaixa(cx).catch((e) => console.error(`cotações por e-mail (${cx.loja}):`, e instanceof Error ? e.message : e));
 }
+
+/** Envia um e-mail avulso pela caixa do Gmail de cotações da loja. false = a loja não tem essa caixa ligada (ou o SMTP da loja existe). */
+export async function enviarPeloGmail(e: { loja: LojaId; para: string; assunto: string; texto: string; html?: string; anexos?: { nome: string; conteudo: Buffer; mime: string }[] }) {
+  if (await getConfig(`smtp@${e.loja}`).catch(() => null)) return false; // SMTP da loja tem preferência
+  const cx = (await caixas()).find((c) => c.loja === e.loja);
+  if (!cx) return false;
+  await nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: { user: cx.user, pass: cx.pass.replace(/\s+/g, "") } }).sendMail({
+    from: { name: cx.fromName, address: cx.user }, to: e.para, subject: e.assunto, text: e.texto, html: e.html,
+    attachments: (e.anexos ?? []).map((a) => ({ filename: a.nome, content: a.conteudo, contentType: a.mime })),
+  });
+  return true;
+}

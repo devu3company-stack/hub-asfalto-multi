@@ -396,7 +396,8 @@ export async function montarOrcamento(id: string, extra: { vendedorId?: string |
       if (melhor) {
         frete = Math.round(melhor.valor * 100) / 100;
         freteInfo = [melhor.transportadora, melhor.servico, melhor.prazoDias ? `${melhor.prazoDias} dia(s) úteis` : ""].filter(Boolean).join(" · ");
-      } else pend.push(origem ? "Nenhuma transportadora cadastrada atende esse CEP" : "CEP de origem não configurado em Fretes");
+      } else if (origem && cfg.freteSemCotacao === "combinar") freteInfo = "Frete a combinar com o vendedor";
+      else pend.push(origem ? "Nenhuma transportadora cadastrada atende esse CEP" : "CEP de origem não configurado em Fretes");
     }
   }
   const total = Math.round((bruto - desconto + frete) * 100) / 100;
@@ -467,12 +468,16 @@ export async function enviarOrcamento(id: string, userId: string | null) {
     try {
       const marca = await marcaDa(lojaValida(o.loja));
       const texto = linhas.join("\n").replace(/\*/g, "") + `\n\n${marca.nome}`;
-      await enviarEmailDireto({
+      const envio = {
         loja: lojaValida(o.loja), contaId: cfg.contaEmail, para: o.dados.email,
         assunto: `Orçamento nº ${num} — ${marca.nome}`, texto,
         html: `<div style="font-family:Arial,sans-serif;font-size:15px;color:#222;line-height:1.5">${texto.split("\n").map((l) => l ? l.replace(/&/g, "&amp;").replace(/</g, "&lt;") : "").join("<br>")}<p style="color:#666;font-size:13px">O orçamento completo está no PDF em anexo.</p></div>`,
         anexos: [{ nome: `Orcamento-${num}.pdf`, conteudo: pdf, mime: "application/pdf" }],
-      });
+      };
+      // Sem servidor de e-mail da loja, usa a caixa do Gmail de cotações da loja (Integrações › E-mail de cotações).
+      const { enviarPeloGmail } = await import("./email");
+      const peloGmail = !cfg.contaEmail && (await enviarPeloGmail(envio).catch(() => false));
+      if (!peloGmail) await enviarEmailDireto(envio);
       enviados.push("e-mail");
     } catch (e) { erros.push(`E-mail: ${e instanceof Error ? e.message : e}`); }
   }
