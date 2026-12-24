@@ -1,11 +1,12 @@
 /** Configuração do agente de orçamento (sem servidor: usada também pela tela). */
 
 export type FaixaDesconto = { min: number; descontoPct: number };
-export type ProdutoOrcamento = { produtoId: string; rendimentoM2: number; faixas: FaixaDesconto[] };
+/** estoqueFixo: estoque que o agente considera para este produto (null = o do Omie). Serve para produto de fabricação própria. */
+export type ProdutoOrcamento = { produtoId: string; rendimentoM2: number; faixas: FaixaDesconto[]; estoqueFixo?: number | null };
 
 /** Condição para quem já é cliente no Omie: por etiqueta (tag) do cliente, desconto e/ou tabela de preço do Omie. */
 export type RegraCliente = { tag: string; descontoPct: number; tabela: string | null };
-export type ClientesOrcamento = { usar: boolean; descontoPct: number; regras: RegraCliente[]; vendedorDoCliente: boolean; checarAtraso: boolean };
+export type ClientesOrcamento = { usar: boolean; cadastrar: boolean; descontoPct: number; regras: RegraCliente[]; vendedorDoCliente: boolean; checarAtraso: boolean };
 
 export type ConfigOrcamento = {
   ligado: boolean;
@@ -18,6 +19,7 @@ export type ConfigOrcamento = {
   pagamento: string; // condições de pagamento
   observacoes: string; // aparece no rodapé do PDF (ex.: impostos)
   retirada: string; // endereço para retirada (vazio = só entrega)
+  cepOrigem?: string; // CEP de onde saem os produtos do agente (ex.: a usina); vazio = o de Fretes
   limiteSemAprovacao: number; // total acima disso vai para aprovação (0 = sem limite)
   contaEmail: string | null; // conta de envio do e-mail (vazio = SMTP da loja)
   clientes: ClientesOrcamento;
@@ -35,7 +37,7 @@ export const CONFIG_PADRAO: ConfigOrcamento = {
   retirada: "",
   limiteSemAprovacao: 0,
   contaEmail: null,
-  clientes: { usar: true, descontoPct: 0, regras: [], vendedorDoCliente: true, checarAtraso: true },
+  clientes: { usar: true, cadastrar: true, descontoPct: 0, regras: [], vendedorDoCliente: true, checarAtraso: true },
 };
 
 export function lerConfig(json: string | null | undefined): ConfigOrcamento {

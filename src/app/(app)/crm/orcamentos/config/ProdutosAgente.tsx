@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 
 type P = { id: string; codigo: string | null; descricao: string; unidade: string | null; valorUnit: number; estoque: number | null; semMedidas: boolean };
-type Linha = { produtoId: string; rendimentoM2: number; faixas: string };
+type Linha = { produtoId: string; rendimentoM2: number; faixas: string; estoqueFixo?: number | null };
 
 const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
@@ -32,7 +32,7 @@ export default function ProdutosAgente({ produtos, iniciais }: { produtos: P[]; 
             </div>
             {p && !p.valorUnit && <p className="text-xs text-[#A0261C]">Sem preço no Omie: os orçamentos deste produto vão sempre para aprovação.</p>}
             {p?.semMedidas && <p className="text-xs text-[#A0261C]">Sem peso e medidas: o frete não é calculado. Complete em Fretes › Produtos.</p>}
-            <div className="grid sm:grid-cols-2 gap-3">
+            <div className="grid sm:grid-cols-3 gap-3">
               <div>
                 <label htmlFor={`rend_${l.produtoId}`} className="label">Rendimento (m² por {(p?.unidade ?? "unidade").toLowerCase()}) <span className="font-normal text-graphite-muted">(opcional)</span></label>
                 <input id={`rend_${l.produtoId}`} name={`rend_${l.produtoId}`} defaultValue={l.rendimentoM2 || ""} inputMode="decimal" className="input" placeholder="Ex.: 0,5" />
@@ -42,6 +42,11 @@ export default function ProdutosAgente({ produtos, iniciais }: { produtos: P[]; 
                 <label htmlFor={`faixas_${l.produtoId}`} className="label">Desconto por quantidade <span className="font-normal text-graphite-muted">(opcional)</span></label>
                 <input id={`faixas_${l.produtoId}`} name={`faixas_${l.produtoId}`} defaultValue={l.faixas} className="input" placeholder="Ex.: 20:3, 50:5, 100:8" />
                 <p className="text-xs text-graphite-muted mt-1">Quantidade mínima : desconto em %. Ex.: &quot;50:5&quot; = 5% a partir de 50 unidades.</p>
+              </div>
+              <div>
+                <label htmlFor={`est_${l.produtoId}`} className="label">Estoque para o orçamento <span className="font-normal text-graphite-muted">(opcional)</span></label>
+                <input id={`est_${l.produtoId}`} name={`est_${l.produtoId}`} defaultValue={l.estoqueFixo ?? ""} inputMode="numeric" className="input" placeholder="Vazio = estoque do Omie" />
+                <p className="text-xs text-graphite-muted mt-1">Para produto de fabricação própria. Não muda o estoque no Omie.</p>
               </div>
             </div>
           </div>

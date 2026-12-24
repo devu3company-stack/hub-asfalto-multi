@@ -17,6 +17,7 @@ export async function salvarConfig(_p: FormMsg, f: FormData): Promise<FormMsg> {
     produtoId: id,
     rendimentoM2: Math.max(0, Number(String(f.get(`rend_${id}`) ?? "").replace(",", ".")) || 0),
     faixas: lerFaixas(String(f.get(`faixas_${id}`) ?? "")),
+    estoqueFixo: String(f.get(`est_${id}`) ?? "").trim() === "" ? null : Math.max(0, Math.round(Number(String(f.get(`est_${id}`)).replace(/\./g, "").replace(",", ".")) || 0)),
   }));
   const ligado = f.get("ligado") === "sim";
   if (ligado && !produtos.length) return { ok: false, message: "Escolha pelo menos um produto para o agente orçar." };
@@ -25,11 +26,12 @@ export async function salvarConfig(_p: FormMsg, f: FormData): Promise<FormMsg> {
     modo: f.get("modo") === "automatico" ? "automatico" : "aprovar",
     loja: f.get("loja") === "lojadoasfalto" ? "lojadoasfalto" : "asfaltomulti",
     validadeDias: Math.min(90, Math.max(1, Math.round(num(f, "validadeDias")) || 7)),
-    prazo: txt(f, "prazo"), pagamento: txt(f, "pagamento"), observacoes: txt(f, "observacoes"), retirada: txt(f, "retirada"),
+    prazo: txt(f, "prazo"), pagamento: txt(f, "pagamento"), observacoes: txt(f, "observacoes"), retirada: txt(f, "retirada"), cepOrigem: txt(f, "cepOrigem").replace(/\D/g, "").slice(0, 8),
     limiteSemAprovacao: Math.max(0, num(f, "limite")),
     contaEmail: txt(f, "contaEmail") || null,
     clientes: {
       usar: f.get("cli_usar") === "sim",
+      cadastrar: f.get("cli_cadastrar") === "sim",
       descontoPct: Math.min(99, Math.max(0, num(f, "cli_desconto"))),
       regras: lerRegras(txt(f, "cli_regras")),
       vendedorDoCliente: f.get("cli_vendedor") === "sim",

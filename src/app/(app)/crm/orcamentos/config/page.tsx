@@ -34,7 +34,7 @@ export default async function ConfigOrcamento() {
       <PageHeader title="Agente de orçamento" subtitle="O que o agente pode orçar e como o orçamento sai para o cliente.">
         <Link href="/crm/orcamentos" className="btn-outline">Voltar aos orçamentos</Link>
       </PageHeader>
-      {!cep && <p className="card text-sm bg-[#FFF8E6]">Falta o CEP de onde saem as mercadorias (Fretes). Sem ele o frete não é calculado e o orçamento vai para aprovação.</p>}
+      {!cep && !c.cepOrigem && <p className="card text-sm bg-[#FFF8E6]">Falta o CEP de onde saem as mercadorias (Fretes). Sem ele o frete não é calculado e o orçamento vai para aprovação.</p>}
       {!ia && <p className="card text-sm bg-[#FFF8E6]">Nenhuma IA escolhida no WhatsApp. O agente funciona com regras simples, mas entende muito melhor com a IA ligada (WhatsApp › Configurações).</p>}
       <section className="card">
         <ActionForm action={salvarConfig} label="Salvar">
@@ -59,11 +59,17 @@ export default async function ConfigOrcamento() {
           <p className="text-sm text-graphite">O preço vem do cadastro (Omie) e o estoque também. Mudou o preço no Omie, o orçamento acompanha na próxima atualização.</p>
           <ProdutosAgente
             produtos={produtos.map((p) => ({ id: p.id, codigo: p.codigo, descricao: p.descricao, unidade: p.unidade, valorUnit: p.valorUnit, estoque: p.estoque, semMedidas: semMedidas(p) }))}
-            iniciais={c.produtos.map((p) => ({ produtoId: p.produtoId, rendimentoM2: p.rendimentoM2, faixas: faixasTexto(p.faixas) }))}
+            iniciais={c.produtos.map((p) => ({ produtoId: p.produtoId, rendimentoM2: p.rendimentoM2, faixas: faixasTexto(p.faixas), estoqueFixo: p.estoqueFixo ?? null }))}
           />
+          <div className="max-w-xs">
+            <label htmlFor="cepOrigem" className="label">CEP de saída dos produtos do agente</label>
+            <input id="cepOrigem" name="cepOrigem" defaultValue={c.cepOrigem ?? ""} inputMode="numeric" className="input" placeholder={cep ? `Vazio = ${cep} (Fretes)` : "Ex.: 13800-000"} />
+            <p className="text-xs text-graphite-muted mt-1">De onde sai a carga para o cálculo do frete (ex.: a usina).</p>
+          </div>
           <h2 className="font-display font-bold text-lg mt-2">Quem já é cliente no Omie</h2>
           <p className="text-sm text-graphite">O agente procura a pessoa no cadastro de clientes do Omie pelo telefone do WhatsApp, pelo e-mail ou pelo CPF/CNPJ. Se achar, usa os dados do cadastro e não pergunta de novo.</p>
           <label className="flex items-center gap-2 text-sm min-h-[44px]"><input type="checkbox" name="cli_usar" value="sim" defaultChecked={c.clientes.usar} className="w-5 h-5 accent-[#E87722]" />Procurar no Omie se já é cliente</label>
+          <label className="flex items-center gap-2 text-sm min-h-[44px]"><input type="checkbox" name="cli_cadastrar" value="sim" defaultChecked={c.clientes.cadastrar} className="w-5 h-5 accent-[#E87722]" />Cadastrar no Omie quem ainda não é cliente, antes de montar o orçamento (o agente pede o CPF/CNPJ)</label>
           <div className="grid sm:grid-cols-2 gap-3">
             <div><label htmlFor="cli_desconto" className="label">Desconto para quem já é cliente (%)</label>
               <input id="cli_desconto" name="cli_desconto" defaultValue={c.clientes.descontoPct || ""} inputMode="decimal" className="input" placeholder="0 = sem desconto" />
