@@ -146,7 +146,7 @@ async function empresaDoCnpj(cnpj: string) {
  * para esse telefone ou documento, cria o lead na primeira etapa do funil principal.
  */
 const filaLead = new Map<string, Promise<unknown>>();
-export function leadDoWhatsApp(p: { chat: string; nome?: string | null; texto: string; responsavelId?: string | null }) {
+export function leadDoWhatsApp(p: { chat: string; nome?: string | null; texto: string; responsavelId?: string | null; todaConversa?: boolean; conexao?: string | null }) {
   // Uma mensagem por conversa de cada vez, para duas mensagens seguidas não criarem dois leads.
   const antes = filaLead.get(p.chat) ?? Promise.resolve();
   const agora = antes.catch(() => null).then(() => criarLeadDoWhatsApp(p));
@@ -155,32 +155,43 @@ export function leadDoWhatsApp(p: { chat: string; nome?: string | null; texto: s
   return agora;
 }
 
-async function criarLeadDoWhatsApp(p: { chat: string; nome?: string | null; texto: string; responsavelId?: string | null }) {
+async function criarLeadDoWhatsApp(p: { chat: string; nome?: string | null; texto: string; responsavelId?: string | null; todaConversa?: boolean; conexao?: string | null }) {
   if ((await getSetting("crm.leadAutomatico")) === "nao") return null;
+  if (/@(g\.us|broadcast|newsletter)/.test(p.chat)) return null; // grupos e listas não viram lead
   const doc = acharDocumento(p.texto);
-  if (!doc) return null;
+  // Sem CPF/CNPJ, só nos números atendidos pela IA (os números de venda): toda conversa nova entra no funil.
+  if (!doc && !p.todaConversa) return null;
   const tel = p.chat.replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
+  if (tel.length < 10) return null;
   const abertas = await negociacoesDoTelefone(tel);
   if (abertas.length) {
-    // Já existe: só anota o documento, se faltar.
-    await db.update(N).set({ documento: doc.numero }).where(and(eq(N.id, abertas[0].id), sql`${N.documento} is null`));
+    // Já existe: atualiza o que faltar e marca a última conversa.
+    await db.update(N).set({
+      updatedAt: new Date(),
+      ...(doc ? { documento: sql`coalesce(${N.documento}, ${doc.numero})` } : {}),
+      ...(p.nome ? { contato: sql`coalesce(${N.contato}, ${p.nome})` } : {}),
+    }).where(eq(N.id, abertas[0].id));
     return null;
   }
-  if (await db.query.crmNegociacoes.findFirst({ where: and(eq(N.status, "andamento"), eq(N.documento, doc.numero)), columns: { id: true } })) return null;
+  if (doc && await db.query.crmNegociacoes.findFirst({ where: and(eq(N.status, "andamento"), eq(N.documento, doc.numero)), columns: { id: true } })) return null;
 
   const [funil] = await garantirFunil();
   const etapa = await db.query.crmEtapas.findFirst({ where: eq(schema.crmEtapas.funilId, funil.id), orderBy: asc(schema.crmEtapas.ordem) });
   if (!etapa) return null;
-  const emp = doc.tipo === "CNPJ" ? await empresaDoCnpj(doc.numero) : null;
+  const emp = doc?.tipo === "CNPJ" ? await empresaDoCnpj(doc.numero) : null;
   const [{ m }] = await db.select({ m: sql<number>`coalesce(max(${N.ordem}), 0)` }).from(N).where(eq(N.etapaId, etapa.id));
-  const titulo = `${emp?.nome || p.nome || formatarDoc(doc.numero)} — WhatsApp`;
+  const titulo = `${emp?.nome || p.nome || (doc ? formatarDoc(doc.numero) : tel)} — WhatsApp`;
   const [n] = await db.insert(N).values({
     funilId: funil.id, etapaId: etapa.id, titulo, contato: p.nome ?? null, empresa: emp?.razao ?? null,
-    telefone: tel, documento: doc.numero, fonte: "WhatsApp", valor: 0, ordem: Number(m) + 1, responsavelId: p.responsavelId ?? null,
+    telefone: tel, documento: doc?.numero ?? null, fonte: "WhatsApp", valor: 0, ordem: Number(m) + 1, responsavelId: p.responsavelId ?? null,
   }).returning({ id: N.id });
-  await registrar(n.id, null, "criada",
-    `Lead criado automaticamente: o cliente informou o ${doc.tipo} ${formatarDoc(doc.numero)} no WhatsApp.` +
-    (emp ? ` Empresa: ${emp.razao}${emp.cidade ? ` (${emp.cidade}/${emp.uf})` : ""}.` : ""));
+  await registrar(n.id, null, "criada", doc
+    ? `Lead criado automaticamente: o cliente informou o ${doc.tipo} ${formatarDoc(doc.numero)} no WhatsApp.` + (emp ? ` Empresa: ${emp.razao}${emp.cidade ? ` (${emp.cidade}/${emp.uf})` : ""}.` : "")
+    : `Lead criado automaticamente: primeira mensagem no WhatsApp${p.conexao ? ` (número ${p.conexao})` : ""}: "${p.texto.slice(0, 120)}".`);
+  if (!doc) {
+    dispararDepois("crm.lead_criado", { negociacaoId: n.id, etapaId: etapa.id, etapa: etapa.nome, nome: p.nome ?? null, telefone: tel, chat: p.chat }, n.id);
+    return n.id;
+  }
   const P = schema.pedidos;
   const [{ q }] = await db.select({ q: sql<number>`count(*)::int` }).from(P).where(sql`regexp_replace(coalesce(${P.documento}, ''), '\\D', '', 'g') = ${doc.numero}`);
   if (q > 0) await registrar(n.id, null, "nota", `Já é cliente: ${q} pedido(s) anteriores com esse ${doc.tipo}.`);

@@ -784,6 +784,8 @@ export type DadosOrcamento = {
   buscaOmie?: string | null;
   /** Cliente cadastrado no Omie por este orçamento; já pediu o CPF/CNPJ uma vez. */
   clienteNovo?: boolean; pediuDocumento?: boolean; pediuContato?: boolean;
+  /** Título que o agente deu à negociação (só troca de novo se ninguém mudou). */
+  tituloLead?: string | null;
   emails?: { deCliente: boolean; texto: string; assunto: string; messageId: string | null; em: string }[];
   /** Orçamento lançado no Omie da loja (etapa 00): código e número do Omie e o total lançado. */
   omie?: { codigo: string; numero: string | null; total: number } | null;

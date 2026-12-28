@@ -315,6 +315,8 @@ export async function continuarOrcamento(id: string, extra: { vendedorId?: strin
     const dados: DadosOrcamento = { ...o.dados };
     for (const [k, v] of Object.entries(novo)) if (v !== undefined && v !== null) (dados as Record<string, unknown>)[k] = v;
     await verCliente(cfg, o.loja, dados, o.chat);
+    const itemAtual = lista.find((x) => x.p.id === dados.produtoId);
+    await sincronizarLead({ ...o, dados }, itemAtual?.p.descricao ?? null).catch((e) => console.error("orçamento/lead:", e instanceof Error ? e.message : e));
     const enviar = (t: string) => sendMessage(o.chat!, t, "ia", { conexao: o.conexaoId });
 
     if (desistiu) {
@@ -613,6 +615,44 @@ async function negociacaoDoOrcamento(o: typeof schema.orcamentos.$inferSelect, t
     }).where(eq(N.id, nid));
   }
   return nid;
+}
+
+/**
+ * Durante a conversa do agente: mantém a negociação do funil em dia (quem é, empresa, documento, e-mail, o que quer)
+ * e tira do "Sem contato" para a etapa seguinte. Cria a negociação se ainda não existir.
+ */
+async function sincronizarLead(o: typeof schema.orcamentos.$inferSelect, produto: string | null) {
+  const d = o.dados;
+  const tel = soDig(o.chat ?? d.telefone).replace(/^55(?=\d{10,11}$)/, "");
+  let nid = o.negociacaoId ?? (tel ? (await negociacoesDoTelefone(tel))[0]?.id : null) ?? null;
+  if (!nid) {
+    nid = await negociacaoDoOrcamento(o, 0, null);
+    if (!nid) return;
+  }
+  const n = await db.query.crmNegociacoes.findFirst({ where: eq(N.id, nid) });
+  if (!n) return;
+  const empresa = ehEmpresa(d) ? d.nome ?? null : null;
+  const pessoa = d.contato || (!ehEmpresa(d) ? d.nome : null) || null;
+  const interesse = produto ? `${d.quantidade ? `${d.quantidade} × ` : d.areaM2 ? `${d.areaM2} m² · ` : ""}${produto}` : null;
+  const automatico = n.titulo === d.tituloLead || / — (WhatsApp|Orçamento)$/.test(n.titulo);
+  const titulo = automatico && (interesse || empresa || pessoa) ? `${empresa || pessoa || n.contato || tel} — ${interesse ?? "WhatsApp"}`.slice(0, 120) : null;
+  await db.update(N).set({
+    updatedAt: new Date(), loja: n.loja ?? o.loja,
+    ...(pessoa ? { contato: pessoa } : {}),
+    ...(empresa ? { empresa: sql`coalesce(${N.empresa}, ${empresa})` } : {}),
+    ...(d.documento ? { documento: sql`coalesce(${N.documento}, ${d.documento})` } : {}),
+    ...(d.email ? { email: sql`coalesce(${N.email}, ${d.email})` } : {}),
+    ...(titulo ? { titulo } : {}),
+  }).where(eq(N.id, nid));
+  if (titulo) d.tituloLead = titulo;
+  // Primeira etapa ("Sem contato") → a seguinte ("Contato feito"): o agente já está conversando.
+  const etapas = await db.query.crmEtapas.findMany({ where: eq(schema.crmEtapas.funilId, n.funilId), orderBy: asc(schema.crmEtapas.ordem) });
+  if (etapas.length > 1 && etapas[0].id === n.etapaId) {
+    const [{ m }] = await db.select({ m: sql<number>`coalesce(max(${N.ordem}), 0)` }).from(N).where(eq(N.etapaId, etapas[1].id));
+    await db.update(N).set({ etapaId: etapas[1].id, ordem: Number(m) + 1 }).where(eq(N.id, nid));
+    await registrar(nid, null, "nota", `O agente de orçamento começou a atender${interesse ? ` (${interesse})` : ""}. Movido para "${etapas[1].nome}".`);
+  }
+  if (!o.negociacaoId) await db.update(O).set({ negociacaoId: nid }).where(eq(O.id, o.id));
 }
 
 async function moverParaOrcamentoEnviado(nid: string, total: number) {

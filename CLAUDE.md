@@ -64,7 +64,8 @@ Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
 ### CRM (`src/lib/crm.ts`, `src/app/(app)/crm`)
 - Kanban no estilo RD Station: funis, etapas, motivos de perda, tarefas e histórico.
 - Lead manual rápido, para contatos por telefone, WhatsApp ou na loja.
-- Lead automático quando o cliente manda CPF/CNPJ válido no WhatsApp (`leadDoWhatsApp`).
+- Lead automático quando o cliente manda CPF/CNPJ válido no WhatsApp (`leadDoWhatsApp`). Nos números com IA ligada (os de venda), **toda conversa nova** vira lead na primeira etapa (`todaConversa`); grupos/listas não. Conversa de quem já tem negociação aberta só atualiza (contato, documento, data).
+  - O agente de orçamento mantém a negociação em dia a cada resposta (`sincronizarLead`): contato (pessoa), empresa (CNPJ), documento, e-mail, título "Quem — 100 × Produto" (só se ninguém mudou o título) e move de "Sem contato" para a etapa seguinte; no envio vai para "Orçamento enviado".
   - Cada conversa é processada em fila, para não duplicar o lead.
   - Pode ser ligado e desligado em CRM → config.
 - Busca por nome, telefone ou documento (busca por dígitos a partir de 3).

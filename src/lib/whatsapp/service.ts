@@ -138,7 +138,8 @@ export async function handleIncoming(m: Incoming) {
   if (m.text && (await tratarRespostaNps(m.conexaoId, m.chat, m.text).catch(() => false))) return;
 
   // O lead por CPF/CNPJ funciona em todos os números; o lead fica com o dono do número.
-  if (m.text) leadDoWhatsApp({ chat: m.chat, nome: m.name, texto: m.text, responsavelId: cx.userId }).catch((e) => console.error("lead:", e instanceof Error ? e.message : e));
+  // Nos números com IA (os de venda), toda conversa nova também vira lead no funil.
+  if (m.text) leadDoWhatsApp({ chat: m.chat, nome: m.name, texto: m.text, responsavelId: cx.userId, todaConversa: Boolean(cx.iaLigada), conexao: cx.nome ?? m.conexaoId }).catch((e) => console.error("lead:", e instanceof Error ? e.message : e));
 
   // "SAIR" vale em qualquer número: não recebe mais disparos, follow-up nem remarketing.
   if (pediuParaSair(m.text)) {
