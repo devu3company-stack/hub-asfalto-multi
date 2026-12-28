@@ -20,7 +20,8 @@ type Dados = {
   /** Número do orçamento no Omie, quando foi lançado lá (vale no lugar do número do hub). */
   numeroOmie?: string | null;
   data: Date;
-  empresa: { nome: string; site: string };
+  /** logo: link https da logo da loja ou "/logo.png" (a da Asfalto Multi); sem logo, sai o nome em texto. razao/cnpj: da empresa no Omie. */
+  empresa: { nome: string; site: string; logo?: string | null; razao?: string | null; cnpj?: string | null };
   dados: DadosOrcamento;
   telefone: string | null;
   itens: ItemOrcamento[];
@@ -46,8 +47,17 @@ function quebrar(texto: string, font: PDFFont, tam: number, larg: number) {
   return linhas;
 }
 
-async function logo(pdf: PDFDocument) {
-  for (const p of [path.join(process.cwd(), "public", "logo.png"), "/app/public/logo.png"]) {
+async function logo(pdf: PDFDocument, src?: string | null) {
+  if (!src) return null;
+  if (/^https:\/\//.test(src)) {
+    try {
+      const r = await fetch(src, { signal: AbortSignal.timeout(8000), cache: "no-store" });
+      if (!r.ok) return null;
+      const b = Buffer.from(await r.arrayBuffer());
+      return b[0] === 0x89 ? await pdf.embedPng(b) : await pdf.embedJpg(b);
+    } catch { return null; }
+  }
+  for (const p of [path.join(process.cwd(), "public", src.replace(/^\//, "")), path.join("/app/public", src.replace(/^\//, ""))]) {
     try { return await pdf.embedPng(await readFile(p)); } catch { /* tenta o próximo */ }
   }
   return null;
@@ -75,13 +85,14 @@ export async function gerarPdf(d: Dados): Promise<Buffer> {
   const novaPagina = () => { page = pdf.addPage([W, H]); y = H - M; };
 
   // Cabeçalho
-  const img = await logo(pdf);
+  const img = await logo(pdf, d.empresa.logo);
   if (img) {
-    const h = 46, w = (img.width / img.height) * h;
-    page.drawImage(img, { x: M, y: y - h, width: w, height: h });
+    const h = 46, w = Math.min((img.width / img.height) * h, 220);
+    page.drawImage(img, { x: M, y: y - h, width: w, height: (w / img.width) * img.height });
   } else {
-    txt(d.empresa.nome, M, y - 30, { f: neg, t: 18 });
+    txt(d.empresa.razao || d.empresa.nome, M, y - 26, { f: neg, t: d.empresa.razao && d.empresa.razao.length > 28 ? 13 : 18 });
   }
+  if (d.empresa.razao || d.empresa.cnpj) txt([d.empresa.razao, d.empresa.cnpj && `CNPJ ${d.empresa.cnpj}`].filter(Boolean).join(" · "), M, y - 58, { t: 8, c: CINZA });
   direita("ORÇAMENTO", W - M, y - 14, { f: neg, t: 16, c: LARANJA });
   direita(`Nº ${numeroExibido(d.numero, d.numeroOmie)}`, W - M, y - 30, { f: neg, t: 12 });
   direita(`Emitido em ${d.data.toLocaleDateString("pt-BR")}`, W - M, y - 44, { t: 9, c: CINZA });
@@ -161,7 +172,7 @@ export async function gerarPdf(d: Dados): Promise<Buffer> {
 
   // Rodapé
   page.drawLine({ start: { x: M, y: 50 }, end: { x: W - M, y: 50 }, thickness: 0.5, color: LINHA });
-  txt(`${d.empresa.nome}${d.empresa.site ? ` - ${d.empresa.site.replace(/^https?:\/\//, "")}` : ""}`, M, 36, { t: 8, c: CINZA });
+  txt(`${d.empresa.razao || d.empresa.nome}${d.empresa.site ? ` - ${d.empresa.site.replace(/^https?:\/\//, "")}` : ""}`, M, 36, { t: 8, c: CINZA });
   direita("Para confirmar o pedido, responda pelo WhatsApp ou por e-mail.", W - M, 36, { t: 8, c: CINZA });
 
   return Buffer.from(await pdf.save());

@@ -516,7 +516,7 @@ export async function montarOrcamento(id: string, extra: { vendedorId?: string |
   if (cfg.modo === "aprovar") pend.push("Modo de aprovação: o vendedor confere antes de enviar");
 
   const marca = await marcaDa(lojaValida(o.loja));
-  const pdf = await gerarPdf({ numero: o.numero, numeroOmie: d.omie?.numero ?? null, data: new Date(), empresa: { nome: marca.nome, site: marca.site }, dados: d, telefone: o.chat ?? d.telefone ?? null, itens, subtotal: bruto, desconto, frete, freteInfo, total, cfg });
+  const pdf = await gerarPdf({ numero: o.numero, numeroOmie: d.omie?.numero ?? null, data: new Date(), empresa: { nome: marca.nome, site: marca.site, ...(await empresaDoPdf(lojaValida(o.loja))) }, dados: d, telefone: o.chat ?? d.telefone ?? null, itens, subtotal: bruto, desconto, frete, freteInfo, total, cfg });
   await mkdir(pasta(), { recursive: true });
   const arquivo = `orcamento-${numeroExibido(o.numero, d.omie?.numero)}-${o.id.slice(0, 6)}.pdf`;
   await writeFile(path.join(pasta(), arquivo), pdf);
@@ -598,6 +598,30 @@ export async function enviarOrcamento(id: string, userId: string | null) {
     await registrar(o.negociacaoId, userId, "nota", `Orçamento nº ${num} enviado por ${enviados.join(" e ")}: ${brl(o.total)}.${erros.length ? ` Falhou: ${erros.join(" | ")}` : ""}`);
   }
   return { enviados, erros };
+}
+
+/**
+ * Quem emite o orçamento no PDF: a logo cadastrada da loja (Integrações › Lojas; a Asfalto Multi usa a do hub) e a razão
+ * social + CNPJ da empresa no Omie da loja (DW CONSTRUCOES na Loja do Asfalto). Guarda a empresa em setting por 7 dias.
+ */
+async function empresaDoPdf(loja: LojaId) {
+  const logo = (await getSetting(`loja.${loja}.logo`)) || (loja === "asfaltomulti" ? "/logo.png" : null);
+  const chave = `omie.empresa.${loja}`;
+  let emp: { razao: string; cnpj: string; em: number } | null = null;
+  try { emp = JSON.parse((await getSetting(chave)) ?? "null"); } catch { emp = null; }
+  if (!emp || Date.now() - emp.em > 7 * 86400_000) {
+    try {
+      const { omieDaLoja } = await import("../lojas-server");
+      const { call } = await import("../integrations/omie");
+      const { cfg } = await omieDaLoja(loja);
+      if (cfg) {
+        const r = await call<{ empresas_cadastro?: { razao_social?: string; cnpj?: string }[] }>(cfg, "geral/empresas/", "ListarEmpresas", { pagina: 1, registros_por_pagina: 1 });
+        const e = r.empresas_cadastro?.[0];
+        if (e?.razao_social) { emp = { razao: e.razao_social, cnpj: e.cnpj ?? "", em: Date.now() }; await setSetting(chave, JSON.stringify(emp)); }
+      }
+    } catch (e) { console.error("orçamento/empresa Omie:", e instanceof Error ? e.message : e); }
+  }
+  return { logo, razao: emp?.razao ?? null, cnpj: emp?.cnpj ?? null };
 }
 
 /* ───────────────────────── CRM ───────────────────────── */
