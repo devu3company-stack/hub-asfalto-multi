@@ -116,7 +116,8 @@ export async function replyAsAgent(
   const system =
     instructions.trim() +
     "\n\nRegras fixas: você conversa pelo WhatsApp, então escreva mensagens curtas, sem markdown e sem listas longas. " +
-    `Se o cliente pedir para falar com uma pessoa, reclamar, ou se você não tiver certeza da resposta, escreva uma mensagem curta avisando que um atendente vai continuar e termine com ${HANDOFF}.`;
+    "Resolva você mesmo sempre que puder: dúvidas, reclamações e pedidos de desconto também — acolha, responda com o que sabe e siga a conversa. " +
+    `Só passe para uma pessoa em dois casos: (1) o cliente pediu claramente para falar com uma pessoa/atendente/vendedor; (2) a pergunta depende de uma informação que não está nas suas instruções nem no contexto e você não tem como responder. Nesses casos escreva uma mensagem curta avisando que um atendente vai continuar e termine com ${HANDOFF}.`;
 
   // As APIs exigem alternância começando pelo usuário: junta mensagens seguidas do mesmo lado.
   const msgs: Msg[] = [];

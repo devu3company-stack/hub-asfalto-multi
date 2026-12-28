@@ -140,7 +140,7 @@ async function extrair(cfg: ConfigOrcamento, dados: DadosOrcamento, lista: Await
       `Dados já anotados: ${JSON.stringify(dados)}. A última pergunta feita foi sobre: ${dados.ultimaPergunta ?? "nada ainda"}.\n` +
       "Campos: produto_id (string|null), quantidade (número de unidades|null), area_m2 (número|null, quando o cliente der a área em vez da quantidade), " +
       "entrega (\"entrega\"|\"retirada\"|null), cep (8 dígitos|null), cidade (string|null), nome (nome da pessoa ou da empresa que vai no orçamento|null), contato (nome da PESSOA que está conversando, quando o orçamento é para uma empresa; nunca o nome da empresa|null), documento (CPF ou CNPJ só dígitos|null), " +
-      "conhece_produto (true se disse que já conhece/já usou o produto, false se não conhece|null), email (string|null), sem_email (true se ele disse que não quer por e-mail), quer_humano (true se pediu para falar com uma pessoa, reclamou ou pediu condição especial/desconto), " +
+      "conhece_produto (true se disse que já conhece/já usou o produto, false se não conhece|null), email (string|null), sem_email (true se ele disse que não quer por e-mail), quer_humano (true SÓ se pediu claramente para falar com uma pessoa, atendente ou vendedor; reclamação ou pedido de desconto não contam), " +
       "desistiu (true se disse que não quer mais o orçamento).";
     const j = await extrairJson<Extraido>(provider, iaCfg, system, msgs.map((m) => `${m.fromMe ? "Atendente" : "Cliente"}: ${m.text}`).join("\n")).catch(() => null);
     if (j) {
@@ -210,7 +210,7 @@ async function extrair(cfg: ConfigOrcamento, dados: DadosOrcamento, lista: Await
       break;
   }
   if (lista.length === 1 && !novo.produtoId && !dados.produtoId) novo.produtoId = lista[0].p.id;
-  if (/falar com (uma )?(pessoa|atendente|vendedor|humano)|atendente humano/i.test(ultima)) querHumano = true;
+  if (/(falar|conversar) com (uma |um |o |a )?(pessoa|atendente|vendedor|vendedora|humano|algu[ée]m)|atendente humano|quero (um|uma) (atendente|pessoa|vendedor)/i.test(ultima)) querHumano = true;
   return { novo, querHumano, desistiu };
 }
 
@@ -335,7 +335,7 @@ export async function continuarOrcamento(id: string, extra: { vendedorId?: strin
       await enviar("Tudo bem! Se precisar de um orçamento depois, é só chamar aqui. 🙂");
       return;
     }
-    if (querHumano || (dados.perguntas ?? 0) >= 10) {
+    if (querHumano || (dados.perguntas ?? 0) >= 20) {
       await db.update(O).set({ status: "aprovacao", dados, pendencias: ["O cliente pediu atendimento de uma pessoa"], updatedAt: new Date() }).where(eq(O.id, id));
       await enviar("Certo! Vou pedir para um vendedor continuar seu atendimento por aqui. 🙂");
       await setAiPaused(o.chat, true, o.conexaoId);
