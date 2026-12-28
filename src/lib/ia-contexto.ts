@@ -16,7 +16,7 @@ const so = (s?: string | null) => String(s ?? "").replace(/\D/g, "");
 const mesmoTelefone = (a: string, b: string) => a.length >= 8 && b.length >= 8 && a.slice(-8) === b.slice(-8);
 const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
-async function produtos(texto: string) {
+async function produtos(texto: string, semPreco = false) {
   const palavras = Array.from(new Set(texto.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").match(/[a-z0-9]{4,}/g) ?? [])).slice(0, 8);
   if (!palavras.length) return "";
   const P = schema.produtos;
@@ -24,6 +24,7 @@ async function produtos(texto: string) {
     .where(and(eq(P.ativo, true), or(...palavras.map((w) => ilike(sql`unaccent(${P.descricao})`, `%${w}%`)))))
     .limit(8);
   if (!rows.length) return "";
+  if (semPreco) return rows.map((p) => `- ${p.descricao} (${nomeLoja(p.loja)})`).join("\n");
   return rows.map((p) => {
     const est = p.estoque === null ? "estoque não informado" : p.estoque > 0 ? `${p.estoque} em estoque` : "SEM estoque no momento";
     return `- ${p.descricao} (${nomeLoja(p.loja)}): ${p.valorUnit ? brl(p.valorUnit) : "preço sob consulta"}, ${est}${p.pesoKg ? `, ${p.pesoKg} kg` : ""}`;
@@ -55,9 +56,10 @@ async function pedidos(texto: string, chat: string) {
   return linhas.join("\n");
 }
 
-export async function contextoIA(ultimasDoCliente: string, chat: string) {
+/** semPreco: o agente de orçamento cuida de preço, estoque e frete neste número; a IA comum não vê esses valores. */
+export async function contextoIA(ultimasDoCliente: string, chat: string, semPreco = false) {
   const [prods, peds, manuais] = await Promise.all([
-    produtos(ultimasDoCliente).catch(() => ""),
+    produtos(ultimasDoCliente, semPreco).catch(() => ""),
     pedidos(ultimasDoCliente, chat).catch(() => ""),
     contextoManuais(ultimasDoCliente).catch(() => ""),
   ]);

@@ -53,6 +53,10 @@ const cfgDo = (o: { loja: string }) => configOrcamento(lojaValida(o.loja));
 const pasta = () => path.join(path.dirname(process.env.MANUAIS_DIR ?? "/app/data/manuais"), "orcamentos");
 export async function lerPdf(arquivo: string) { return readFile(path.join(pasta(), path.basename(arquivo))); }
 
+/** Vontade de comprar (sem pedir preço): "tenho interesse", "quero 100 sacos", "preciso de emulsão"... */
+export const COMPRA = /interess|\bquero\b|\bqueria\b|\bpreciso\b|gostaria|\bcomprar\b|encomend|fazer (um )?pedido|\d+\s*(sacos?|sc|unidades?|un\b|baldes?|tambor(es)?|barril|barris|lombadas?|m2|m²|metros?)/i;
+/** Assunto de pós-venda: não abre orçamento só por citar o produto. */
+const POSVENDA = /chegou|entreg(ue|aram|a de)|reclama|problema|defeito|nota fiscal|\bnf\b|boleto|rastre|troca|devolu/i;
 export const INTENCAO = /or[çc]amento|cota[çc][ãa]o|\bcotar\b|pre[çc]o|quanto (custa|sai|fica|[ée]|que [ée])\b|qual (o|é o|e o) valor|valor (do|da|de|dos|das)\b|tabela de pre|\bpre[çc]os\b/i;
 const soDig = (s?: string | null) => String(s ?? "").replace(/\D/g, "");
 /** É empresa quando o documento é CNPJ. */
@@ -77,9 +81,20 @@ export async function orcamentoDaMensagem(conexaoId: string, chat: string, texto
     orderBy: desc(O.createdAt),
   });
   if (aberto) return aberto.id;
-  if (!INTENCAO.test(texto)) return null;
+  if (!INTENCAO.test(texto) && !(await querComprar(cfg, texto))) return null;
   const [o] = await db.insert(O).values({ loja: cfg.loja, canal: "whatsapp", conexaoId, chat, status: "coletando", dados: { perguntas: 0 } }).returning({ id: O.id });
   return o.id;
+}
+
+/** Abre orçamento sem a palavra "preço": quando o cliente diz que quer comprar ou cita um produto do agente (fora de pós-venda). */
+async function querComprar(cfg: ConfigOrcamento, texto: string) {
+  if (POSVENDA.test(texto)) return false;
+  if (COMPRA.test(texto)) return true;
+  const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const t = norm(texto);
+  const comuns = new Set(["multi", "para", "com", "cm", "kg", "de", "da", "do"]);
+  const lista = await produtosDoAgente(cfg);
+  return lista.some(({ p }) => norm(p.descricao).split(/[^a-z0-9]+/).some((w) => w.length >= 5 && !comuns.has(w) && t.includes(w)));
 }
 
 /* ───────────────────────── Coleta dos dados ───────────────────────── */

@@ -189,8 +189,14 @@ async function gerarResposta(conexaoId: string, chat: string, extra = "") {
   const history = await historico(conexaoId, chat);
   const instructions = await getSetting("ia.instrucoes");
   const ultimas = history.slice(-4).filter((h) => h.fromCustomer).map((h) => h.text).join("\n");
-  const [contexto, conhecimento] = await Promise.all([contextoIA(ultimas, chat).catch(() => ""), conhecimentoParaIA().catch(() => "")]);
-  return replyAsAgent(provider, cfg, instructions + conhecimento + contexto + (extra ? `\n\n${extra}` : ""), history);
+  // Com o agente de orçamento ligado neste número, preço, estoque e frete são só com ele: a IA comum não informa valores.
+  const { configDaConexao } = await import("../orcamentos");
+  const agente = await configDaConexao(conexaoId).catch(() => null);
+  const [contexto, conhecimento] = await Promise.all([contextoIA(ultimas, chat, Boolean(agente)).catch(() => ""), conhecimentoParaIA().catch(() => "")]);
+  const regraAgente = agente
+    ? "\n\nIMPORTANTE: nunca informe preço, valor, desconto, estoque, prazo ou frete, nem confirme valores de orçamentos. Se o cliente quiser preço, orçamento ou comprar, peça qual produto e quantos ele precisa: o orçamento é montado pelo sistema."
+    : "";
+  return replyAsAgent(provider, cfg, instructions + conhecimento + contexto + regraAgente + (extra ? `\n\n${extra}` : ""), history);
 }
 
 /** Texto que a IA responderia, sem enviar (para o vendedor aprovar). */
