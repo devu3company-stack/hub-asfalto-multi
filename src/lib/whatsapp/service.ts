@@ -195,7 +195,8 @@ export async function gerarResposta(conexaoId: string, chat: string, extra = "")
   const agente = await configDaConexao(conexaoId).catch(() => null);
   const [contexto, conhecimento] = await Promise.all([contextoIA(ultimas, chat, Boolean(agente)).catch(() => ""), conhecimentoParaIA().catch(() => "")]);
   const regraAgente = agente
-    ? "\n\nIMPORTANTE: nunca informe preço, valor, desconto, estoque, prazo ou frete, nem confirme valores de orçamentos. Se o cliente quiser preço, orçamento ou comprar, peça qual produto e quantos ele precisa: o orçamento é montado pelo sistema."
+    ? "\n\nIMPORTANTE: nunca informe preço, valor, desconto, estoque ou valor de frete, nem confirme valores de orçamentos. Se o cliente quiser preço, orçamento ou comprar, peça qual produto e quantos ele precisa: o orçamento é montado pelo sistema." +
+      (agente.prazoEntrega ? ` Prazo de entrega que você pode informar: ${agente.prazoEntrega} (o vendedor confirma a data).` : " Sobre prazo de entrega, diga que o vendedor confirma junto com o frete.")
     : "";
   return replyAsAgent(provider, cfg, instructions + conhecimento + contexto + regraAgente + (extra ? `\n\n${extra}` : ""), history);
 }

@@ -96,6 +96,9 @@ export default async function ConfigOrcamento({ searchParams }: { searchParams: 
           <h2 className="font-display font-bold text-lg mt-2">Omie da {nomeLoja(loja)}</h2>
           <label className="flex items-start gap-2 text-sm min-h-[44px]"><input type="checkbox" name="lancarOmie" value="sim" defaultChecked={c.lancarOmie} className="w-5 h-5 mt-0.5 accent-[#E87722]" />
             <span>Lançar cada orçamento no Omie como <strong>Orçamento de Venda</strong> e usar o número do Omie no PDF e na mensagem. Usa a conta corrente e a categoria de Pedidos › Configuração{conta ? "" : <strong> (ainda não escolhidas para esta loja)</strong>}. Se o Omie recusar, o orçamento vai para aprovação com o motivo.</span></label>
+          <div><label htmlFor="prazoEntrega" className="label">Prazo de entrega que o agente pode informar</label>
+            <input id="prazoEntrega" name="prazoEntrega" defaultValue={c.prazoEntrega} className="input" placeholder="Ex.: 2 a 5 dias úteis depois da confirmação do pedido" />
+            <p className="text-xs text-graphite-muted mt-1">Vale quando a transportadora não dá o prazo. Em branco, o agente diz que o vendedor confirma. Sem transportadora, o PDF traz um frete aproximado pelo histórico de fretes (mesma cidade ou UF, peso parecido), fora do total.</p></div>
           <h2 className="font-display font-bold text-lg mt-2">Preço praticado</h2>
           <label className="flex items-start gap-2 text-sm min-h-[44px]"><input type="checkbox" name="ph_usar" value="sim" defaultChecked={c.precoHistorico.usar} className="w-5 h-5 mt-0.5 accent-[#E87722]" />
             <span>Orçar perto do preço que a loja já pratica no Omie: o último preço deste cliente para o produto ou, se ele nunca comprou, a mediana dos pedidos com volume parecido dos últimos 6 meses. O motivo do preço fica no CRM (o cliente não vê).</span></label>

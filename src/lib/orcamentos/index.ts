@@ -14,7 +14,8 @@ import { emailValido } from "../email/contatos";
 import { enviarEmailDireto, marcaDa } from "../email/envio";
 import { LOJA_PADRAO, LOJAS, lojaValida, nomeLoja, type LojaId } from "../lojas";
 import { brl, descontoPorQuantidade, lerConfig, precoPorQuantidade, regraDoCliente, type ConfigOrcamento } from "./config";
-import { acharClienteOmie, cadastrarClienteOmie, precoNaTabela, titulosEmAtraso, usuarioDoVendedor } from "../omie-clientes";
+import { acharClienteOmie, cadastrarClienteOmie, enderecoDoCep, precoNaTabela, titulosEmAtraso, usuarioDoVendedor } from "../omie-clientes";
+import { estimarFrete } from "../frete/historico";
 import { precoPraticado } from "../omie-vendas";
 import { gerarPdf, numeroExibido, numeroFormatado } from "./pdf";
 import { lancarOrcamentoOmie } from "./omie";
@@ -279,7 +280,7 @@ async function verCliente(cfg: ConfigOrcamento, loja: string, dados: DadosOrcame
  * informação, com as palavras dela. Preço, estoque, prazo e frete ficam só no PDF. Se a resposta sair com valor, sem a
  * lista de produtos ou longa demais, usa a pergunta pronta.
  */
-async function falaNatural(conexaoId: string, chat: string, d: DadosOrcamento, produto: string | null, base: string, explicar = false) {
+async function falaNatural(conexaoId: string, chat: string, d: DadosOrcamento, produto: string | null, base: string, explicar = false, prazo = "") {
   if (process.env.ORCAMENTO_SEM_FALA_NATURAL) return null;
   const sabemos = [d.clienteOmie ? "já é cliente da loja (tem cadastro)" : "cliente novo (ainda não comprou)",
     explicar && "acabou de dizer que NÃO conhece o produto: explique em 2 ou 3 frases o que é, para que serve e como se aplica, antes de seguir",
@@ -289,7 +290,7 @@ async function falaNatural(conexaoId: string, chat: string, d: DadosOrcamento, p
   const lista = base.split("\n").filter((l) => /^\s*\d+[.)-]\s/.test(l));
   const extra = `AGORA VOCÊ ESTÁ AJUDANDO ESTE CLIENTE COM UM ORÇAMENTO. Já sabemos: ${sabemos}.
 Escreva UMA mensagem de WhatsApp, curta e natural, como um vendedor atencioso (não um formulário):
-1) Primeiro, responda ou comente o que o cliente acabou de dizer. Se ele fez uma pergunta (uso do produto, aplicação, rendimento, entrega, prazo de cura etc.), responda com base nas informações da empresa. Nunca fale preço, valor, desconto, estoque, prazo de entrega ou frete: isso vai no orçamento em PDF.
+1) Primeiro, responda ou comente o que o cliente acabou de dizer. Se ele fez uma pergunta (uso do produto, aplicação, rendimento, entrega, prazo de cura etc.), responda com base nas informações da empresa. Nunca fale preço, valor, desconto, estoque ou valor de frete: isso vai no orçamento em PDF. Prazo de entrega: ${prazo ? `pode dizer "${prazo}" (o vendedor confirma a data)` : "diga que o vendedor confirma junto com o frete"}.
 2) Depois, peça com as suas palavras só esta informação: "${base.replace(/"/g, "'")}".${lista.length ? "\nInclua a lista numerada exatamente como está, uma opção por linha." : ""}
 Não peça outras informações, não cumprimente de novo se a conversa já começou, não use markdown e não passe de 4 frases fora da lista.`;
   const { gerarResposta } = await import("../whatsapp/service");
@@ -357,7 +358,7 @@ export async function continuarOrcamento(id: string, extra: { vendedorId?: strin
       await db.update(O).set({ dados, updatedAt: new Date() }).where(eq(O.id, id));
       const base = intro + textoPergunta(qual, lista, rend, (item?.p.unidade || "unidades").toLowerCase().replace(/^un$/, "unidades").replace(/^sc$/, "sacos"));
       const explicar = o.dados.ultimaPergunta === "conhece" && dados.conhece === false;
-      await enviar((await falaNatural(o.conexaoId, o.chat, dados, item?.p.descricao ?? null, base, explicar).catch(() => null)) ?? base);
+      await enviar((await falaNatural(o.conexaoId, o.chat, dados, item?.p.descricao ?? null, base, explicar, cfg.prazoEntrega).catch(() => null)) ?? base);
       return;
     }
 
@@ -505,8 +506,18 @@ export async function montarOrcamento(id: string, extra: { vendedorId?: string |
       const melhor = c?.opcoes[0];
       if (melhor) {
         frete = Math.round(melhor.valor * 100) / 100;
-        freteInfo = [melhor.transportadora, melhor.servico, melhor.prazoDias ? `${melhor.prazoDias} dia(s) úteis` : ""].filter(Boolean).join(" · ");
-      } else if (origem && cfg.freteSemCotacao === "combinar") freteInfo = "Frete a combinar com o vendedor";
+        freteInfo = [melhor.transportadora, melhor.servico, melhor.prazoDias ? `${melhor.prazoDias} dia(s) úteis` : cfg.prazoEntrega].filter(Boolean).join(" · ");
+      } else if (origem && cfg.freteSemCotacao === "combinar") {
+        // Sem transportadora: frete aproximado pelo histórico de fretes (mesma cidade/UF, peso parecido). Não entra no total.
+        const end = await enderecoDoCep(d.cep).catch(() => null);
+        const est = await estimarFrete({ cidade: end?.cidade ?? d.cidade, uf: end?.uf, kg: (p.pesoKg ?? 0) * qtd }).catch(() => null);
+        d.freteEstimado = est ? est.valor : null;
+        freteInfo = est
+          ? `Frete aproximado: ${brl(est.valor)} (estimativa; o vendedor confirma o valor final)`
+          : "Frete a combinar com o vendedor";
+        if (cfg.prazoEntrega) freteInfo += ` · Prazo: ${cfg.prazoEntrega}`;
+        if (est) d.regraFrete = est.base;
+      }
       else pend.push(origem ? "Nenhuma transportadora cadastrada atende esse CEP" : "CEP de origem não configurado em Fretes");
     }
   }
@@ -537,7 +548,7 @@ export async function montarOrcamento(id: string, extra: { vendedorId?: string |
 
   if (!pend.length) return enviarOrcamento(id, null);
   if (negociacaoId && cli && !o.negociacaoId) await registrar(negociacaoId, null, "nota", `${d.clienteNovo ? "Cadastrado agora no Omie" : "Já é cliente no Omie"}: ${cli.nome} (código ${cli.codigo})${cli.tags.length ? `, etiquetas ${cli.tags.join(", ")}` : ""}${carteira ? `. Vendedor da carteira: ${carteira.name}` : ""}.`);
-  if (negociacaoId) await registrar(negociacaoId, null, "nota", `Orçamento nº ${numeroExibido(o.numero, d.omie?.numero)}${d.omie ? " (Omie)" : ""} (${brl(total)}) aguardando aprovação: ${pend.join("; ")}.${d.regraPreco ? ` Preço: ${d.regraPreco}.` : ""}`);
+  if (negociacaoId) await registrar(negociacaoId, null, "nota", `Orçamento nº ${numeroExibido(o.numero, d.omie?.numero)}${d.omie ? " (Omie)" : ""} (${brl(total)}) aguardando aprovação: ${pend.join("; ")}.${d.regraPreco ? ` Preço: ${d.regraPreco}.` : ""}${d.regraFrete ? ` Frete aproximado pelo histórico: ${d.regraFrete}.` : ""}`);
   if (o.canal === "email" && o.status === "coletando" && d.email) {
     const { responderCliente } = await import("./email");
     await responderCliente(o.id, `Obrigado${primeiroNome(d) ? `, ${primeiroNome(d)}` : ""}! Já recebi tudo. Um vendedor vai conferir os valores e o frete e te envio o orçamento em seguida por aqui.`).catch(() => {});
@@ -563,7 +574,9 @@ export async function enviarOrcamento(id: string, userId: string | null) {
   const linhas = [
     `Segue seu orçamento nº ${num}${primeiroNome(o.dados) ? `, ${primeiroNome(o.dados)}` : ""}. Os produtos, os valores e o frete estão no PDF abaixo.`,
     "",
-    `Válido até ${validade}. Para fechar o pedido ou tirar uma dúvida, é só responder aqui. 🙂`,
+    o.dados.entrega !== "retirada" && !o.frete
+      ? `O frete ${o.dados.freteEstimado ? "está como aproximado no PDF e " : ""}é confirmado pelo vendedor. Enquanto isso, me conta: o valor fica dentro do que você está precisando?`
+      : `Válido até ${validade}. Para fechar o pedido ou tirar uma dúvida, é só responder aqui. 🙂`,
   ];
   const enviados: string[] = [];
   const erros: string[] = [];
@@ -604,7 +617,7 @@ export async function enviarOrcamento(id: string, userId: string | null) {
   await db.update(O).set({ status: "enviado", enviadoEm: new Date(), decididoPor: userId, dados: { ...o.dados, followups: 0, ultimoFollowup: null }, updatedAt: new Date() }).where(eq(O.id, id));
   if (o.negociacaoId) {
     await moverParaOrcamentoEnviado(o.negociacaoId, o.total);
-    await registrar(o.negociacaoId, userId, "nota", `Orçamento nº ${num} enviado por ${enviados.join(" e ")}: ${brl(o.total)}.${o.dados.regraPreco ? ` Preço: ${o.dados.regraPreco}.` : ""}${erros.length ? ` Falhou: ${erros.join(" | ")}` : ""}`);
+    await registrar(o.negociacaoId, userId, "nota", `Orçamento nº ${num} enviado por ${enviados.join(" e ")}: ${brl(o.total)}.${o.dados.regraPreco ? ` Preço: ${o.dados.regraPreco}.` : ""}${o.dados.freteEstimado ? ` Frete aproximado ${brl(o.dados.freteEstimado)} (${o.dados.regraFrete}): confirmar com o cliente.` : ""}${erros.length ? ` Falhou: ${erros.join(" | ")}` : ""}`);
   }
   return { enviados, erros };
 }

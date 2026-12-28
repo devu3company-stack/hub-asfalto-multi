@@ -786,6 +786,8 @@ export type DadosOrcamento = {
   clienteNovo?: boolean; pediuDocumento?: boolean; pediuContato?: boolean;
   /** Cliente novo: já conhece/já usou o produto? (perguntado uma vez) */
   conhece?: boolean | null; pediuConhece?: boolean;
+  /** Frete aproximado pelo histórico (não entra no total) e de onde veio. */
+  freteEstimado?: number | null; regraFrete?: string | null;
   /** De onde veio o preço (tabela, último preço do cliente, mediana do histórico) — só para a equipe. */
   regraPreco?: string | null;
   /** Título que o agente deu à negociação (só troca de novo se ninguém mudou). */

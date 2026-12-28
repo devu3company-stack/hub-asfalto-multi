@@ -152,7 +152,7 @@ export async function gerarPdf(d: Dados): Promise<Buffer> {
   };
   linhaTotal("Subtotal", brl(d.subtotal));
   if (d.desconto) linhaTotal("Desconto", `- ${brl(d.desconto)}`);
-  linhaTotal(d.dados.entrega === "retirada" ? "Frete (retirada)" : "Frete", d.frete ? brl(d.frete) : d.dados.entrega === "retirada" ? brl(0) : "a confirmar");
+  linhaTotal(d.dados.entrega === "retirada" ? "Frete (retirada)" : "Frete", d.frete ? brl(d.frete) : d.dados.entrega === "retirada" ? brl(0) : d.dados.freteEstimado ? `aprox. ${brl(d.dados.freteEstimado)} (a confirmar)` : "a confirmar");
   page.drawRectangle({ x: cols.unit - 10, y: y + 12, width: cols.tot - cols.unit + 10, height: 1, color: LARANJA });
   y -= 4;
   linhaTotal("TOTAL", brl(d.total), true);

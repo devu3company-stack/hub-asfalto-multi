@@ -202,3 +202,27 @@ export async function registrarNoHistorico(e: typeof schema.entregas.$inferSelec
   await db.insert(H).values({ data: e.entregueEm ?? new Date(), cidade: e.destino, uf: e.uf, produto: e.produto, qtd: e.qtd,
     kg: e.kg, distanciaKm: e.distanciaKm, veiculo: normalizarVeiculo(e.veiculo), orcamento: e.valor + e.valorDescarga, custo: e.valor + e.valorDescarga, origem: "entrega", entregaId: e.id });
 }
+
+/**
+ * Frete aproximado para o orçamento quando nenhuma transportadora cota: mediana do que já foi cobrado (orçamento)
+ * para a mesma cidade com peso parecido (±50%); sem isso, a mesma UF com peso parecido (±30%). Só para o cliente
+ * não ficar sem resposta — o vendedor confirma.
+ */
+export async function estimarFrete(p: { cidade?: string | null; uf?: string | null; kg: number }) {
+  if (!(p.kg > 0)) return null;
+  const norm = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toUpperCase();
+  if (p.cidade) {
+    const rows = await db.select({ v: H.orcamento }).from(H).where(and(
+      sql`upper(unaccent(${H.cidade})) = ${norm(p.cidade)}`, between(H.kg, p.kg * 0.5, p.kg * 1.5),
+      ...(p.uf ? [sql`upper(${H.uf}) = ${p.uf.toUpperCase()}`] : []),
+    ));
+    const v = rows.map((r) => r.v).filter((x) => x > 0).sort((a, b) => a - b);
+    if (v.length) return { valor: Math.round(quantil(v, 0.5) / 10) * 10, base: `${v.length} frete(s) para ${p.cidade} com peso parecido` };
+  }
+  if (p.uf) {
+    const rows = await db.select({ v: H.orcamento }).from(H).where(and(sql`upper(${H.uf}) = ${p.uf.toUpperCase()}`, between(H.kg, p.kg * 0.7, p.kg * 1.3)));
+    const v = rows.map((r) => r.v).filter((x) => x > 0).sort((a, b) => a - b);
+    if (v.length >= 3) return { valor: Math.round(quantil(v, 0.5) / 10) * 10, base: `${v.length} fretes em ${p.uf.toUpperCase()} com peso parecido` };
+  }
+  return null;
+}
