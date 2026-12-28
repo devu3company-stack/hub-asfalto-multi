@@ -504,17 +504,16 @@ export async function enviarOrcamento(id: string, userId: string | null) {
   if (!o) throw new Error("Orçamento não encontrado.");
   if (!o.pdf) throw new Error("O PDF ainda não foi gerado.");
   const cfg = await cfgDo(o);
+  // Com "lançar no Omie" ligado, nada sai para o cliente antes de o orçamento existir no Omie.
+  if (cfg.lancarOmie && !o.dados.omie?.codigo) throw new Error("O orçamento ainda não foi lançado no Omie. Use Recalcular para lançar e veja o motivo nas pendências.");
   const pdf = await lerPdf(o.pdf);
   const num = numeroExibido(o.numero, o.dados.omie?.numero);
   const validade = new Date(Date.now() + cfg.validadeDias * 86400_000).toLocaleDateString("pt-BR");
+  // Valores só no PDF: a mensagem não traz preço, desconto, frete nem total.
   const linhas = [
-    `Segue seu orçamento nº ${num}${primeiroNome(o.dados) ? `, ${primeiroNome(o.dados)}` : ""}:`,
+    `Segue seu orçamento nº ${num}${primeiroNome(o.dados) ? `, ${primeiroNome(o.dados)}` : ""}. Os produtos, os valores e o frete estão no PDF abaixo.`,
     "",
-    ...o.itens.map((i) => `• ${i.quantidade} ${(i.unidade ?? "un").toLowerCase()} de ${i.descricao}: ${brl(i.total)}${i.descontoPct ? ` (${i.descontoPct}% de desconto)` : ""}`),
-    o.dados.entrega === "retirada" ? "• Retirada na fábrica" : `• Frete: ${o.frete ? brl(o.frete) : "a confirmar"}${o.freteInfo ? ` (${o.freteInfo})` : ""}`,
-    `*Total: ${brl(o.total)}*`,
-    "",
-    `Válido até ${validade}. Para fechar o pedido é só responder aqui. 🙂`,
+    `Válido até ${validade}. Para fechar o pedido ou tirar uma dúvida, é só responder aqui. 🙂`,
   ];
   const enviados: string[] = [];
   const erros: string[] = [];
