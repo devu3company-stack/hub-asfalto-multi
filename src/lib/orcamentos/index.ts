@@ -266,6 +266,31 @@ async function verCliente(cfg: ConfigOrcamento, loja: string, dados: DadosOrcame
   if (!dados.cidade && c.cidade) dados.cidade = c.cidade;
 }
 
+/**
+ * Conversa natural: a IA responde ao que o cliente disse (dúvidas de uso, aplicação, entrega…) e conduz para a próxima
+ * informação, com as palavras dela. Preço, estoque, prazo e frete ficam só no PDF. Se a resposta sair com valor, sem a
+ * lista de produtos ou longa demais, usa a pergunta pronta.
+ */
+async function falaNatural(conexaoId: string, chat: string, d: DadosOrcamento, produto: string | null, base: string) {
+  if (process.env.ORCAMENTO_SEM_FALA_NATURAL) return null;
+  const sabemos = [produto && `produto: ${produto}`, d.quantidade && `quantidade: ${d.quantidade}`, d.areaM2 && `área: ${d.areaM2} m²`,
+    d.cep && `CEP: ${d.cep}`, d.nome && `cliente: ${d.nome}`, d.contato && `quem conversa: ${d.contato}`].filter(Boolean).join("; ") || "nada ainda";
+  const lista = base.split("\n").filter((l) => /^\s*\d+[.)-]\s/.test(l));
+  const extra = `AGORA VOCÊ ESTÁ AJUDANDO ESTE CLIENTE COM UM ORÇAMENTO. Já sabemos: ${sabemos}.
+Escreva UMA mensagem de WhatsApp, curta e natural, como um vendedor atencioso (não um formulário):
+1) Primeiro, responda ou comente o que o cliente acabou de dizer. Se ele fez uma pergunta (uso do produto, aplicação, rendimento, entrega, prazo de cura etc.), responda com base nas informações da empresa. Nunca fale preço, valor, desconto, estoque, prazo de entrega ou frete: isso vai no orçamento em PDF.
+2) Depois, peça com as suas palavras só esta informação: "${base.replace(/"/g, "'")}".${lista.length ? "\nInclua a lista numerada exatamente como está, uma opção por linha." : ""}
+Não peça outras informações, não cumprimente de novo se a conversa já começou, não use markdown e não passe de 4 frases fora da lista.`;
+  const { gerarResposta } = await import("../whatsapp/service");
+  const r = await gerarResposta(conexaoId, chat, extra);
+  const t = r?.text?.trim();
+  if (!t || r?.handoff || /^[{\[]/.test(t)) return null;
+  if (/R\$|\d+,\d{2}\b|reais/i.test(t)) return null;
+  if (lista.some((l) => !t.includes(l.trim()))) return null;
+  if (t.length > 700 + lista.join("\n").length) return null;
+  return t;
+}
+
 /** Continua a coleta do orçamento depois de uma mensagem do cliente. */
 export async function continuarOrcamento(id: string, extra: { vendedorId?: string | null } = {}) {
   if (emAndamento.has(id)) return;
@@ -316,7 +341,8 @@ export async function continuarOrcamento(id: string, extra: { vendedorId?: strin
       dados.ultimaPergunta = qual;
       dados.perguntas = (dados.perguntas ?? 0) + 1;
       await db.update(O).set({ dados, updatedAt: new Date() }).where(eq(O.id, id));
-      await enviar(intro + textoPergunta(qual, lista, rend, (item?.p.unidade || "unidades").toLowerCase().replace(/^un$/, "unidades").replace(/^sc$/, "sacos")));
+      const base = intro + textoPergunta(qual, lista, rend, (item?.p.unidade || "unidades").toLowerCase().replace(/^un$/, "unidades").replace(/^sc$/, "sacos"));
+      await enviar((await falaNatural(o.conexaoId, o.chat, dados, item?.p.descricao ?? null, base).catch(() => null)) ?? base);
       return;
     }
 

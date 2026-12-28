@@ -181,7 +181,7 @@ async function historico(conexaoId: string, chat: string) {
   return recent.reverse().map((x) => ({ fromCustomer: !x.fromMe, text: x.text }));
 }
 
-async function gerarResposta(conexaoId: string, chat: string, extra = "") {
+export async function gerarResposta(conexaoId: string, chat: string, extra = "") {
   const provider = (await getSetting("ia.provedor")) as AiProvider;
   if (!AI_PROVIDERS.includes(provider)) return null;
   const cfg = await getConfig(provider);
