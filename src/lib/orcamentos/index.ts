@@ -101,7 +101,7 @@ async function querComprar(cfg: ConfigOrcamento, texto: string) {
 
 type Extraido = {
   produto_id?: string | null; quantidade?: number | null; area_m2?: number | null; entrega?: string | null; cep?: string | null;
-  cidade?: string | null; nome?: string | null; contato?: string | null; documento?: string | null; email?: string | null; sem_email?: boolean; quer_humano?: boolean; desistiu?: boolean;
+  cidade?: string | null; nome?: string | null; contato?: string | null; conhece_produto?: boolean | null; documento?: string | null; email?: string | null; sem_email?: boolean; quer_humano?: boolean; desistiu?: boolean;
 };
 
 async function produtosDoAgente(cfg: ConfigOrcamento) {
@@ -139,7 +139,7 @@ async function extrair(cfg: ConfigOrcamento, dados: DadosOrcamento, lista: Await
       `Dados já anotados: ${JSON.stringify(dados)}. A última pergunta feita foi sobre: ${dados.ultimaPergunta ?? "nada ainda"}.\n` +
       "Campos: produto_id (string|null), quantidade (número de unidades|null), area_m2 (número|null, quando o cliente der a área em vez da quantidade), " +
       "entrega (\"entrega\"|\"retirada\"|null), cep (8 dígitos|null), cidade (string|null), nome (nome da pessoa ou da empresa que vai no orçamento|null), contato (nome da PESSOA que está conversando, quando o orçamento é para uma empresa; nunca o nome da empresa|null), documento (CPF ou CNPJ só dígitos|null), " +
-      "email (string|null), sem_email (true se ele disse que não quer por e-mail), quer_humano (true se pediu para falar com uma pessoa, reclamou ou pediu condição especial/desconto), " +
+      "conhece_produto (true se disse que já conhece/já usou o produto, false se não conhece|null), email (string|null), sem_email (true se ele disse que não quer por e-mail), quer_humano (true se pediu para falar com uma pessoa, reclamou ou pediu condição especial/desconto), " +
       "desistiu (true se disse que não quer mais o orçamento).";
     const j = await extrairJson<Extraido>(provider, iaCfg, system, msgs.map((m) => `${m.fromMe ? "Atendente" : "Cliente"}: ${m.text}`).join("\n")).catch(() => null);
     if (j) {
@@ -155,6 +155,7 @@ async function extrair(cfg: ConfigOrcamento, dados: DadosOrcamento, lista: Await
       if (d) novo.documento = d.numero;
       if (j.email && emailValido(String(j.email).trim().toLowerCase())) novo.email = String(j.email).trim().toLowerCase();
       if (j.sem_email) novo.semEmail = true;
+      if (typeof j.conhece_produto === "boolean") novo.conhece = j.conhece_produto;
       querHumano = Boolean(j.quer_humano);
       desistiu = Boolean(j.desistiu);
     }
@@ -188,6 +189,9 @@ async function extrair(cfg: ConfigOrcamento, dados: DadosOrcamento, lista: Await
     case "entrega":
       if (!novo.entrega) novo.entrega = /retir|busco|buscar|pego|pegar/.test(ult) ? "retirada" : /entreg|envi|mand/.test(ult) ? "entrega" : undefined;
       break;
+    case "conhece":
+      if (novo.conhece == null) novo.conhece = /\b(sim|j[áa]|conhe[çc]o|usei|uso|compro|comprei)\b/.test(ult) && !/\bn[ãa]o\b|nunca/.test(ult) ? true : /\bn[ãa]o\b|nunca|primeira vez/.test(ult) ? false : undefined;
+      break;
     case "email":
       if (!novo.email && /\bn[ãa]o\b|dispenso|s[óo] (pelo|no) (whats|zap)/.test(ult)) novo.semEmail = true;
       break;
@@ -211,6 +215,8 @@ async function extrair(cfg: ConfigOrcamento, dados: DadosOrcamento, lista: Await
 
 function proximaPergunta(cfg: ConfigOrcamento, d: DadosOrcamento, rendimento: number) {
   if (!d.produtoId) return "produto";
+  // Quem ainda não é cliente: pergunta uma vez se já conhece/já usou o produto (se não, a IA explica antes de seguir).
+  if (!d.clienteOmie && d.conhece == null && !d.pediuConhece && !d.emails) return "conhece"; // por e-mail não pergunta
   if (!d.quantidade && !(d.areaM2 && rendimento)) return "quantidade";
   if (!d.entrega && cfg.retirada) return "entrega";
   // Sem endereço de retirada é sempre entrega: o CEP é obrigatório para o frete.
@@ -236,6 +242,7 @@ function textoPergunta(qual: string, lista: Awaited<ReturnType<typeof produtosDo
     case "cep": return "Qual o CEP do local de entrega?";
     case "nome": return "Para o orçamento, me passa seu nome (ou o nome da empresa) e, se tiver, o CPF ou CNPJ.";
     case "documento": return "Para emitir o orçamento em seu nome, me passa o CPF ou o CNPJ, por favor.";
+    case "conhece": return "Você já conhece ou já usou esse produto?";
     case "contato": return "E com quem eu estou falando? Me diz seu nome, por favor.";
     case "email": return "Quer receber o orçamento também por e-mail? Se sim, me manda o e-mail. Se não precisar, é só responder \"não\".";
     default: return "";
@@ -271,9 +278,12 @@ async function verCliente(cfg: ConfigOrcamento, loja: string, dados: DadosOrcame
  * informação, com as palavras dela. Preço, estoque, prazo e frete ficam só no PDF. Se a resposta sair com valor, sem a
  * lista de produtos ou longa demais, usa a pergunta pronta.
  */
-async function falaNatural(conexaoId: string, chat: string, d: DadosOrcamento, produto: string | null, base: string) {
+async function falaNatural(conexaoId: string, chat: string, d: DadosOrcamento, produto: string | null, base: string, explicar = false) {
   if (process.env.ORCAMENTO_SEM_FALA_NATURAL) return null;
-  const sabemos = [produto && `produto: ${produto}`, d.quantidade && `quantidade: ${d.quantidade}`, d.areaM2 && `área: ${d.areaM2} m²`,
+  const sabemos = [d.clienteOmie ? "já é cliente da loja (tem cadastro)" : "cliente novo (ainda não comprou)",
+    explicar && "acabou de dizer que NÃO conhece o produto: explique em 2 ou 3 frases o que é, para que serve e como se aplica, antes de seguir",
+    d.conhece === false && !explicar && "não conhecia o produto (já foi explicado)",
+    d.conhece === true && "já conhece o produto", produto && `produto: ${produto}`, d.quantidade && `quantidade: ${d.quantidade}`, d.areaM2 && `área: ${d.areaM2} m²`,
     d.cep && `CEP: ${d.cep}`, d.nome && `cliente: ${d.nome}`, d.contato && `quem conversa: ${d.contato}`].filter(Boolean).join("; ") || "nada ainda";
   const lista = base.split("\n").filter((l) => /^\s*\d+[.)-]\s/.test(l));
   const extra = `AGORA VOCÊ ESTÁ AJUDANDO ESTE CLIENTE COM UM ORÇAMENTO. Já sabemos: ${sabemos}.
@@ -340,11 +350,13 @@ export async function continuarOrcamento(id: string, extra: { vendedorId?: strin
         : "Oi! Vou montar seu orçamento agora mesmo. ";
       if (qual === "documento") dados.pediuDocumento = true;
       if (qual === "contato") dados.pediuContato = true;
+      if (qual === "conhece") dados.pediuConhece = true;
       dados.ultimaPergunta = qual;
       dados.perguntas = (dados.perguntas ?? 0) + 1;
       await db.update(O).set({ dados, updatedAt: new Date() }).where(eq(O.id, id));
       const base = intro + textoPergunta(qual, lista, rend, (item?.p.unidade || "unidades").toLowerCase().replace(/^un$/, "unidades").replace(/^sc$/, "sacos"));
-      await enviar((await falaNatural(o.conexaoId, o.chat, dados, item?.p.descricao ?? null, base).catch(() => null)) ?? base);
+      const explicar = o.dados.ultimaPergunta === "conhece" && dados.conhece === false;
+      await enviar((await falaNatural(o.conexaoId, o.chat, dados, item?.p.descricao ?? null, base, explicar).catch(() => null)) ?? base);
       return;
     }
 
@@ -414,6 +426,7 @@ export async function continuarOrcamentoEmail(id: string, perguntar: boolean) {
     dados.ultimaPergunta = faltando[0];
     if (faltando.includes("documento")) dados.pediuDocumento = true;
     if (faltando.includes("contato")) dados.pediuContato = true;
+    if (faltando.includes("conhece")) dados.pediuConhece = true;
     await db.update(O).set({ dados, updatedAt: new Date() }).where(eq(O.id, id));
     const ok = await responder(`Olá${primeiroNome(dados) ? `, ${primeiroNome(dados)}` : ""}! Obrigado pelo contato. Para montar seu orçamento, preciso só destas informações:\n\n${perguntas.join("\n\n")}\n\nÉ só responder este e-mail.`);
     if (!ok) return paraVendedor(`Faltam dados (${faltando.join(", ")}) e a resposta automática falhou`, dados);
