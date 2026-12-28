@@ -17,8 +17,10 @@ import { brl, descontoPorQuantidade, lerConfig, precoPorQuantidade, regraDoClien
 import { acharClienteOmie, cadastrarClienteOmie, enderecoDoCep, precoNaTabela, titulosEmAtraso, usuarioDoVendedor } from "../omie-clientes";
 import { estimarFrete } from "../frete/historico";
 import { precoPraticado } from "../omie-vendas";
-import { gerarPdf, numeroExibido, numeroFormatado } from "./pdf";
+import { gerarPdf, numeroExibido, numeroFormatado, type ClientePdf, type EmpresaPdf, type ProdutoPdf } from "./pdf";
 import { lancarOrcamentoOmie } from "./omie";
+import { omieDaLoja } from "../lojas-server";
+import { call } from "../integrations/omie";
 
 /*
  * Agente de orçamento: o cliente pede um orçamento no WhatsApp, o agente pergunta só o que falta
@@ -536,7 +538,22 @@ export async function montarOrcamento(id: string, extra: { vendedorId?: string |
   if (cfg.modo === "aprovar") pend.push("Modo de aprovação: o vendedor confere antes de enviar");
 
   const marca = await marcaDa(lojaValida(o.loja));
-  const pdf = await gerarPdf({ numero: o.numero, numeroOmie: d.omie?.numero ?? null, data: new Date(), empresa: { nome: marca.nome, site: marca.site, ...(await empresaDoPdf(lojaValida(o.loja))) }, dados: d, telefone: o.chat ?? d.telefone ?? null, itens, subtotal: bruto, desconto, frete, freteInfo, total, cfg });
+  const lojaId = lojaValida(o.loja);
+  const carteiraPdf = cli && cfg.clientes.vendedorDoCliente ? await usuarioDoVendedor(cli.vendedorEmail).catch(() => null) : null;
+  const vendedorPdf = carteiraPdf ?? (extra.vendedorId ? await db.query.users.findFirst({ where: eq(schema.users.id, extra.vendedorId) }) : null);
+  const [empresaPdf, clientePdf, produtosPdf] = await Promise.all([
+    empresaDoPdf(lojaId),
+    clienteDoPdf(lojaId, d.clienteOmie?.codigo),
+    Promise.all(itens.map(async (it) => {
+      const pr = await db.query.produtos.findFirst({ where: eq(schema.produtos.id, it.produtoId) });
+      return produtoDoPdf(lojaId, pr?.omieId);
+    })),
+  ]);
+  const pdf = await gerarPdf({
+    numero: o.numero, numeroOmie: d.omie?.numero ?? null, data: new Date(), empresa: { nome: marca.nome, site: marca.site, ...empresaPdf },
+    cliente: clientePdf, produtos: produtosPdf, vendedor: vendedorPdf?.name ?? null, geradoPor: vendedorPdf?.name ?? "Atendimento online",
+    dados: d, telefone: o.chat ?? d.telefone ?? null, itens, subtotal: bruto, desconto, frete, freteInfo, total, cfg,
+  });
   await mkdir(pasta(), { recursive: true });
   const arquivo = `orcamento-${numeroExibido(o.numero, d.omie?.numero)}-${o.id.slice(0, 6)}.pdf`;
   await writeFile(path.join(pasta(), arquivo), pdf);
@@ -626,24 +643,68 @@ export async function enviarOrcamento(id: string, userId: string | null) {
  * Quem emite o orçamento no PDF: a logo cadastrada da loja (Integrações › Lojas; a Asfalto Multi usa a do hub) e a razão
  * social + CNPJ da empresa no Omie da loja (DW CONSTRUCOES na Loja do Asfalto). Guarda a empresa em setting por 7 dias.
  */
-async function empresaDoPdf(loja: LojaId) {
-  const logo = (await getSetting(`loja.${loja}.logo`)) || (loja === "asfaltomulti" ? "/logo.png" : null);
-  const chave = `omie.empresa.${loja}`;
-  let emp: { razao: string; cnpj: string; em: number } | null = null;
+async function empresaDoPdf(loja: LojaId): Promise<Omit<EmpresaPdf, "nome" | "site">> {
+  const logo = (await getSetting(`loja.${loja}.logo`)) || (loja === "asfaltomulti" ? "/logo.png" : loja === "lojadoasfalto" ? "/logo-dw.png" : null);
+  const chave = `omie.empresa2.${loja}`;
+  type Emp = Omit<EmpresaPdf, "nome" | "site" | "logo"> & { em: number };
+  let emp: Emp | null = null;
   try { emp = JSON.parse((await getSetting(chave)) ?? "null"); } catch { emp = null; }
   if (!emp || Date.now() - emp.em > 7 * 86400_000) {
     try {
-      const { omieDaLoja } = await import("../lojas-server");
-      const { call } = await import("../integrations/omie");
       const { cfg } = await omieDaLoja(loja);
       if (cfg) {
-        const r = await call<{ empresas_cadastro?: { razao_social?: string; cnpj?: string }[] }>(cfg, "geral/empresas/", "ListarEmpresas", { pagina: 1, registros_por_pagina: 1 });
+        type R = { razao_social?: string; cnpj?: string; inscricao_estadual?: string; endereco?: string; endereco_numero?: string; complemento?: string;
+          bairro?: string; cidade?: string; estado?: string; cep?: string; telefone1_ddd?: string; telefone1_numero?: string };
+        const r = await call<{ empresas_cadastro?: R[] }>(cfg, "geral/empresas/", "ListarEmpresas", { pagina: 1, registros_por_pagina: 1 });
         const e = r.empresas_cadastro?.[0];
-        if (e?.razao_social) { emp = { razao: e.razao_social, cnpj: e.cnpj ?? "", em: Date.now() }; await setSetting(chave, JSON.stringify(emp)); }
+        if (e?.razao_social) {
+          emp = {
+            razao: e.razao_social, cnpj: e.cnpj ?? null, ie: e.inscricao_estadual ?? null,
+            endereco: [e.endereco, e.endereco_numero].filter(Boolean).join(", ") + (e.complemento ? ` - ${e.complemento}` : ""),
+            bairro: e.bairro ?? null, cidade: (e.cidade ?? "").replace(/\s*\([A-Z]{2}\)\s*$/, "") || null, uf: e.estado ?? null, cep: e.cep ?? null,
+            telefone: [e.telefone1_ddd, e.telefone1_numero].filter(Boolean).join("") || null, em: Date.now(),
+          };
+          await setSetting(chave, JSON.stringify(emp));
+        }
       }
     } catch (e) { console.error("orçamento/empresa Omie:", e instanceof Error ? e.message : e); }
   }
-  return { logo, razao: emp?.razao ?? null, cnpj: emp?.cnpj ?? null };
+  const { em: _em, ...resto } = emp ?? { em: 0 };
+  void _em;
+  return { logo, ...resto };
+}
+
+/** Cadastro completo do cliente no Omie para o PDF (endereço, IE, telefone, e-mail). */
+async function clienteDoPdf(loja: LojaId, codigo?: string | null): Promise<ClientePdf | null> {
+  if (!codigo) return null;
+  try {
+    const { cfg } = await omieDaLoja(loja);
+    if (!cfg) return null;
+    const c = await call<{ razao_social?: string; cnpj_cpf?: string; inscricao_estadual?: string; telefone1_ddd?: string; telefone1_numero?: string; email?: string;
+      endereco?: string; endereco_numero?: string; complemento?: string; bairro?: string; cidade?: string; estado?: string; cep?: string }>(cfg, "geral/clientes/", "ConsultarCliente", { codigo_cliente_omie: Number(codigo) });
+    return {
+      nome: c.razao_social ?? null, documento: c.cnpj_cpf ?? null, ie: c.inscricao_estadual ?? null,
+      telefone: [c.telefone1_ddd, c.telefone1_numero].filter(Boolean).join("") || null, email: c.email ?? null,
+      endereco: [c.endereco, c.endereco_numero].filter(Boolean).join(", ") + (c.complemento ? ` - ${c.complemento}` : "") || null,
+      bairro: c.bairro ?? null, cidade: (c.cidade ?? "").replace(/\s*\([A-Z]{2}\)\s*$/, "") || null, uf: c.estado ?? null, cep: c.cep ?? null,
+    };
+  } catch (e) { console.error("orçamento/cliente Omie:", e instanceof Error ? e.message : e); return null; }
+}
+
+/** NCM, descrição detalhada e foto do produto no Omie (guardado 7 dias por produto). */
+async function produtoDoPdf(loja: LojaId, omieId?: string | null): Promise<ProdutoPdf | null> {
+  if (!omieId) return null;
+  const chave = `omie.produto.${loja}.${omieId}`;
+  try {
+    const salvo = JSON.parse((await getSetting(chave)) ?? "null") as (ProdutoPdf & { em: number }) | null;
+    if (salvo && Date.now() - salvo.em < 7 * 86400_000) return salvo;
+    const { cfg } = await omieDaLoja(loja);
+    if (!cfg) return null;
+    const p = await call<{ codigo?: string; ncm?: string; descr_detalhada?: string; imagens?: { url_imagem?: string }[] }>(cfg, "geral/produtos/", "ConsultarProduto", { codigo_produto: Number(omieId) });
+    const r = { codigo: p.codigo ?? null, ncm: p.ncm ?? null, detalhe: p.descr_detalhada?.trim() || null, imagem: p.imagens?.find((i) => i.url_imagem?.startsWith("https://"))?.url_imagem ?? null, em: Date.now() };
+    await setSetting(chave, JSON.stringify(r));
+    return r;
+  } catch (e) { console.error("orçamento/produto Omie:", e instanceof Error ? e.message : e); return null; }
 }
 
 /* ───────────────────────── CRM ───────────────────────── */
