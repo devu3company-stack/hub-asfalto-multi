@@ -34,6 +34,10 @@ export async function salvarConfig(_p: FormMsg, f: FormData): Promise<FormMsg> {
     loja,
     conexoes: [...new Set(f.getAll("conexao").map(String).filter(Boolean))],
     lancarOmie: f.get("lancarOmie") === "sim",
+    precoHistorico: {
+      usar: f.get("ph_usar") === "sim",
+      variacaoPct: Math.min(50, Math.max(0, num(f, "ph_var") || 0)),
+    },
     followup: {
       ligado: f.get("fu_ligado") === "sim",
       horas: Math.min(72, Math.max(1, num(f, "fu_horas") || 1)),

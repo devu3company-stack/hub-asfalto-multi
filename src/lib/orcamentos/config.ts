@@ -32,6 +32,8 @@ export type ConfigOrcamento = {
   lancarOmie: boolean;
   /** Mensagem de acompanhamento depois do envio, se o cliente não responder. */
   followup: FollowupOrcamento;
+  /** Preço perto do já praticado no Omie (último preço do cliente ou mediana de volume parecido), preso a ± variacaoPct da tabela. */
+  precoHistorico: { usar: boolean; variacaoPct: number };
 };
 
 export type FollowupOrcamento = { ligado: boolean; horas: number; max: number };
@@ -52,6 +54,7 @@ export const CONFIG_PADRAO: ConfigOrcamento = {
   conexoes: [],
   lancarOmie: false,
   followup: { ligado: false, horas: 1, max: 3 },
+  precoHistorico: { usar: true, variacaoPct: 10 },
 };
 
 export function lerConfig(json: string | null | undefined): ConfigOrcamento {
@@ -62,6 +65,7 @@ export function lerConfig(json: string | null | undefined): ConfigOrcamento {
       conexoes: Array.isArray(c.conexoes) ? c.conexoes.map(String) : [],
       lancarOmie: Boolean(c.lancarOmie),
       followup: { ...CONFIG_PADRAO.followup, ...(c.followup ?? {}) },
+      precoHistorico: { ...CONFIG_PADRAO.precoHistorico, ...(c.precoHistorico ?? {}) },
       clientes: { ...CONFIG_PADRAO.clientes, ...(c.clientes ?? {}), regras: Array.isArray(c.clientes?.regras) ? c.clientes.regras : [] } };
   } catch {
     return { ...CONFIG_PADRAO };

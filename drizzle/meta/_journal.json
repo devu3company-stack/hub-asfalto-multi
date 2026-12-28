@@ -148,6 +148,13 @@
       "when": 1798070585840,
       "tag": "0020_omie_clientes",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798470067714,
+      "tag": "0021_omie_vendas",
+      "breakpoints": true
     }
   ]
 }

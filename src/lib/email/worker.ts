@@ -21,6 +21,19 @@ async function clientesOmie() {
   await rotinaClientesOmie();
 }
 
+let vendasRodando = false;
+async function vendasOmie() {
+  // Leva alguns minutos (todas as páginas de pedidos): roda em paralelo para não segurar o resto do worker.
+  if (vendasRodando) return;
+  const { rotinaVendasOmie } = await import("../omie-vendas");
+  const { omieDaLoja } = await import("../lojas-server");
+  const { LOJAS } = await import("../lojas");
+  const com: (typeof LOJAS)[number]["id"][] = [];
+  for (const l of LOJAS) if ((await omieDaLoja(l.id)).cfg) com.push(l.id);
+  vendasRodando = true;
+  rotinaVendasOmie(com).catch((e) => console.error("vendas Omie:", e)).finally(() => { vendasRodando = false; });
+}
+
 async function followupOrcamentos() {
   const { acompanharOrcamentos } = await import("../orcamentos");
   await acompanharOrcamentos();
@@ -40,7 +53,7 @@ export function iniciarWorkerEmail() {
     ocupado = true;
     try {
       // Cada rotina por si: um erro numa não pode impedir as outras (ex.: as automações de checkout abandonado).
-      for (const [nome, rotina] of [["e-mail", rodarAutomacoes], ["fila de e-mail", processarFila], ["pedidos", rotinasPedidos], ["automações", rodarRegras], ["estoque baixo", alertaEstoque], ["cotações por e-mail", cotacoesEmail], ["clientes do Omie", clientesOmie], ["follow-up de orçamentos", followupOrcamentos]] as const) {
+      for (const [nome, rotina] of [["e-mail", rodarAutomacoes], ["fila de e-mail", processarFila], ["pedidos", rotinasPedidos], ["automações", rodarRegras], ["estoque baixo", alertaEstoque], ["cotações por e-mail", cotacoesEmail], ["clientes do Omie", clientesOmie], ["follow-up de orçamentos", followupOrcamentos], ["preços praticados do Omie", vendasOmie]] as const) {
         await rotina().catch((e: unknown) => console.error(`worker (${nome}):`, e instanceof Error ? e.message : e));
       }
     } finally {

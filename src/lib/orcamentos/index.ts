@@ -15,6 +15,7 @@ import { enviarEmailDireto, marcaDa } from "../email/envio";
 import { LOJA_PADRAO, LOJAS, lojaValida, nomeLoja, type LojaId } from "../lojas";
 import { brl, descontoPorQuantidade, lerConfig, precoPorQuantidade, regraDoCliente, type ConfigOrcamento } from "./config";
 import { acharClienteOmie, cadastrarClienteOmie, precoNaTabela, titulosEmAtraso, usuarioDoVendedor } from "../omie-clientes";
+import { precoPraticado } from "../omie-vendas";
 import { gerarPdf, numeroExibido, numeroFormatado } from "./pdf";
 import { lancarOrcamentoOmie } from "./omie";
 
@@ -476,6 +477,14 @@ export async function montarOrcamento(id: string, extra: { vendedorId?: string |
     if (preco) valorUnit = preco;
     else pend.push(`Não achei o preço na tabela ${regra.tabela} do Omie (cliente com a etiqueta ${regra.tag})`);
   }
+  // Preço praticado no Omie: último preço deste cliente ou mediana de pedidos com volume parecido, perto da tabela.
+  if (!regra?.tabela && cfg.precoHistorico.usar && valorUnit > 0 && qtd > 0) {
+    const mins = (pc?.precos ?? []).map((x) => x.min).sort((a, b) => a - b);
+    const lo = mins.filter((m) => m <= qtd).pop();
+    const faixa = lo != null ? { min: lo, max: mins.find((m) => m > lo) ?? null } : { min: Math.max(1, Math.floor(qtd / 2)), max: qtd * 2 };
+    const r = await precoPraticado({ loja: lojaValida(o.loja), produtoOmie: p.omieId, quantidade: qtd, clienteCodigo: cli?.codigo ?? null, base: valorUnit, faixa, variacaoPct: cfg.precoHistorico.variacaoPct }).catch(() => null);
+    if (r) { valorUnit = r.preco; d.regraPreco = `${brl(r.preco)}/un: ${r.regra}`; }
+  }
   if (cli && cfg.clientes.checarAtraso) {
     const t = await titulosEmAtraso(lojaValida(o.loja), cli.codigo);
     if (t?.quantidade) pend.push(`Cliente com ${t.quantidade} título(s) em atraso no Omie (${brl(t.total)})`);
@@ -528,7 +537,7 @@ export async function montarOrcamento(id: string, extra: { vendedorId?: string |
 
   if (!pend.length) return enviarOrcamento(id, null);
   if (negociacaoId && cli && !o.negociacaoId) await registrar(negociacaoId, null, "nota", `${d.clienteNovo ? "Cadastrado agora no Omie" : "Já é cliente no Omie"}: ${cli.nome} (código ${cli.codigo})${cli.tags.length ? `, etiquetas ${cli.tags.join(", ")}` : ""}${carteira ? `. Vendedor da carteira: ${carteira.name}` : ""}.`);
-  if (negociacaoId) await registrar(negociacaoId, null, "nota", `Orçamento nº ${numeroExibido(o.numero, d.omie?.numero)}${d.omie ? " (Omie)" : ""} (${brl(total)}) aguardando aprovação: ${pend.join("; ")}.`);
+  if (negociacaoId) await registrar(negociacaoId, null, "nota", `Orçamento nº ${numeroExibido(o.numero, d.omie?.numero)}${d.omie ? " (Omie)" : ""} (${brl(total)}) aguardando aprovação: ${pend.join("; ")}.${d.regraPreco ? ` Preço: ${d.regraPreco}.` : ""}`);
   if (o.canal === "email" && o.status === "coletando" && d.email) {
     const { responderCliente } = await import("./email");
     await responderCliente(o.id, `Obrigado${primeiroNome(d) ? `, ${primeiroNome(d)}` : ""}! Já recebi tudo. Um vendedor vai conferir os valores e o frete e te envio o orçamento em seguida por aqui.`).catch(() => {});
@@ -595,7 +604,7 @@ export async function enviarOrcamento(id: string, userId: string | null) {
   await db.update(O).set({ status: "enviado", enviadoEm: new Date(), decididoPor: userId, dados: { ...o.dados, followups: 0, ultimoFollowup: null }, updatedAt: new Date() }).where(eq(O.id, id));
   if (o.negociacaoId) {
     await moverParaOrcamentoEnviado(o.negociacaoId, o.total);
-    await registrar(o.negociacaoId, userId, "nota", `Orçamento nº ${num} enviado por ${enviados.join(" e ")}: ${brl(o.total)}.${erros.length ? ` Falhou: ${erros.join(" | ")}` : ""}`);
+    await registrar(o.negociacaoId, userId, "nota", `Orçamento nº ${num} enviado por ${enviados.join(" e ")}: ${brl(o.total)}.${o.dados.regraPreco ? ` Preço: ${o.dados.regraPreco}.` : ""}${erros.length ? ` Falhou: ${erros.join(" | ")}` : ""}`);
   }
   return { enviados, erros };
 }

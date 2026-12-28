@@ -5,6 +5,7 @@ import { db, schema } from "@/lib/db";
 import { PageHeader } from "@/components/ui";
 import ActionForm from "@/components/ActionForm";
 import { configOrcamento, configsOrcamento } from "@/lib/orcamentos";
+import { estadoVendas } from "@/lib/omie-vendas";
 import { faixasTexto, precosTexto, regrasTexto } from "@/lib/orcamentos/config";
 import { estadoSincronizacao } from "@/lib/omie-clientes";
 import { LOJAS, lojaValida, nomeLoja } from "@/lib/lojas";
@@ -33,6 +34,7 @@ export default async function ConfigOrcamento({ searchParams }: { searchParams: 
     db.select().from(schema.waConexoes).orderBy(asc(schema.waConexoes.nome)),
     getSetting(`pedidos.${loja}.contaCorrente`),
   ]);
+  const vendas = await estadoVendas(loja);
   const deOutra = (id: string) => outras.find((o) => o.conexoes.includes(id));
   return (
     <>
@@ -94,6 +96,13 @@ export default async function ConfigOrcamento({ searchParams }: { searchParams: 
           <h2 className="font-display font-bold text-lg mt-2">Omie da {nomeLoja(loja)}</h2>
           <label className="flex items-start gap-2 text-sm min-h-[44px]"><input type="checkbox" name="lancarOmie" value="sim" defaultChecked={c.lancarOmie} className="w-5 h-5 mt-0.5 accent-[#E87722]" />
             <span>Lançar cada orçamento no Omie como <strong>Orçamento de Venda</strong> e usar o número do Omie no PDF e na mensagem. Usa a conta corrente e a categoria de Pedidos › Configuração{conta ? "" : <strong> (ainda não escolhidas para esta loja)</strong>}. Se o Omie recusar, o orçamento vai para aprovação com o motivo.</span></label>
+          <h2 className="font-display font-bold text-lg mt-2">Preço praticado</h2>
+          <label className="flex items-start gap-2 text-sm min-h-[44px]"><input type="checkbox" name="ph_usar" value="sim" defaultChecked={c.precoHistorico.usar} className="w-5 h-5 mt-0.5 accent-[#E87722]" />
+            <span>Orçar perto do preço que a loja já pratica no Omie: o último preço deste cliente para o produto ou, se ele nunca comprou, a mediana dos pedidos com volume parecido dos últimos 6 meses. O motivo do preço fica no CRM (o cliente não vê).</span></label>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div><label htmlFor="ph_var" className="label">Variação máxima sobre a tabela (%)</label><input id="ph_var" name="ph_var" defaultValue={c.precoHistorico.variacaoPct} inputMode="decimal" className="input" /></div>
+            <p className="text-xs text-graphite-muted self-end">{vendas ? `Histórico: ${vendas.linhas} itens do Omie, atualizado em ${new Date(vendas.em).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}${vendas.erro ? ` (erro: ${vendas.erro})` : ""}.` : "O histórico do Omie é copiado 1x por dia; a primeira cópia leva alguns minutos."}</p>
+          </div>
           <h2 className="font-display font-bold text-lg mt-2">Acompanhamento depois do envio</h2>
           <label className="flex items-center gap-2 text-sm min-h-[44px]"><input type="checkbox" name="fu_ligado" value="sim" defaultChecked={c.followup.ligado} className="w-5 h-5 accent-[#E87722]" />Se o cliente não responder, perguntar no WhatsApp se recebeu o orçamento e se ficou alguma dúvida</label>
           <div className="grid sm:grid-cols-2 gap-3">

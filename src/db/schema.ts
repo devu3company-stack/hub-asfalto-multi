@@ -786,6 +786,8 @@ export type DadosOrcamento = {
   clienteNovo?: boolean; pediuDocumento?: boolean; pediuContato?: boolean;
   /** Cliente novo: já conhece/já usou o produto? (perguntado uma vez) */
   conhece?: boolean | null; pediuConhece?: boolean;
+  /** De onde veio o preço (tabela, último preço do cliente, mediana do histórico) — só para a equipe. */
+  regraPreco?: string | null;
   /** Título que o agente deu à negociação (só troca de novo se ninguém mudou). */
   tituloLead?: string | null;
   emails?: { deCliente: boolean; texto: string; assunto: string; messageId: string | null; em: string }[];
@@ -840,4 +842,21 @@ export const omieClientes = pgTable("omie_clientes", {
 }, (t) => [
   index("omie_clientes_doc_idx").on(t.documento),
   index("omie_clientes_email_idx").on(t.email),
+]);
+
+/** Itens dos pedidos e orçamentos do Omie (cópia), para o agente orçar perto do preço já praticado. */
+export const omieVendas = pgTable("omie_vendas", {
+  id: text("id").primaryKey(), // `${loja}:${codigo_pedido}:${item}`
+  loja: text("loja").notNull(),
+  codigoPedido: text("codigo_pedido").notNull(),
+  etapa: text("etapa"), // 00 orçamento, 10.. pedido, 60/70 faturado
+  clienteCodigo: text("cliente_codigo"),
+  data: timestamp("data", { withTimezone: true }),
+  produtoOmie: text("produto_omie").notNull(), // codigo_produto do Omie
+  quantidade: doublePrecision("quantidade").notNull(),
+  valorUnit: doublePrecision("valor_unit").notNull(), // já com o desconto do item
+  atualizadoEm: timestamp("atualizado_em", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("omie_vendas_prod_idx").on(t.loja, t.produtoOmie),
+  index("omie_vendas_cli_idx").on(t.clienteCodigo),
 ]);
