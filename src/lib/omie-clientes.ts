@@ -167,6 +167,34 @@ export async function usuarioDoVendedor(email: string | null | undefined) {
 
 
 /** Cadastra (ou atualiza, pelo CPF/CNPJ) o cliente no Omie e na cópia local. */
+/** Endereço pelo CEP (BrasilAPI, depois ViaCEP). O Omie exige a UF no cadastro para lançar orçamento. */
+export async function enderecoDoCep(cep?: string | null): Promise<{ uf: string; cidade: string; bairro: string; rua: string } | null> {
+  const d = dig(cep);
+  if (d.length !== 8) return null;
+  try {
+    const r = await fetch(`https://brasilapi.com.br/api/cep/v2/${d}`, { signal: AbortSignal.timeout(6000), cache: "no-store" });
+    if (r.ok) { const j = await r.json(); if (j.state) return { uf: j.state, cidade: j.city ?? "", bairro: j.neighborhood ?? "", rua: j.street ?? "" }; }
+  } catch { /* tenta o próximo */ }
+  try {
+    const r = await fetch(`https://viacep.com.br/ws/${d}/json/`, { signal: AbortSignal.timeout(6000), cache: "no-store" });
+    if (r.ok) { const j = await r.json(); if (j.uf) return { uf: j.uf, cidade: j.localidade ?? "", bairro: j.bairro ?? "", rua: j.logradouro ?? "" }; }
+  } catch { /* sem endereço */ }
+  return null;
+}
+
+/** Completa no Omie o endereço (UF, cidade, CEP) de um cliente que está sem, para o orçamento poder ser lançado. */
+export async function completarEnderecoOmie(loja: LojaId, codigo: string, cep?: string | null) {
+  const e = await enderecoDoCep(cep);
+  if (!e) return false;
+  const { cfg } = await omieDaLoja(loja);
+  if (!cfg) return false;
+  await call(cfg, "geral/clientes/", "AlterarCliente", {
+    codigo_cliente_omie: Number(codigo), estado: e.uf, cidade: e.cidade, cep: dig(cep), ...(e.bairro ? { bairro: e.bairro } : {}), ...(e.rua ? { endereco: e.rua } : {}),
+  });
+  await db.update(C).set({ uf: e.uf, cidade: e.cidade, cep: dig(cep) }).where(eq(C.codigo, codigo));
+  return true;
+}
+
 export async function cadastrarClienteOmie(loja: LojaId, c: { nome: string; documento: string; email: string | null; telefone: string | null; cep: string | null; cidade: string | null; contato?: string | null }) {
   const { cfg, destino } = await omieDaLoja(loja);
   if (!cfg) throw new Error("Omie não conectado");
@@ -175,14 +203,16 @@ export async function cadastrarClienteOmie(loja: LojaId, c: { nome: string; docu
   const ja = await acharClienteOmie(loja, { documento: doc });
   if (ja) return { ...ja, novo: false };
   const tel = formasTelefone(c.telefone)[0] ?? "";
+  const end = await enderecoDoCep(c.cep);
   const r = await call<{ codigo_cliente_omie: number }>(cfg, "geral/clientes/", "UpsertClienteCpfCnpj", {
+    ...(end ? { estado: end.uf, ...(end.bairro ? { bairro: end.bairro } : {}), ...(end.rua ? { endereco: end.rua } : {}) } : {}),
     cnpj_cpf: doc, razao_social: c.nome.slice(0, 60), nome_fantasia: c.nome.slice(0, 100), email: c.email ?? "",
     pessoa_fisica: doc.length === 11 ? "S" : "N", telefone1_ddd: tel.slice(0, 2), telefone1_numero: tel.slice(2),
-    cep: dig(c.cep), cidade: c.cidade ?? "", codigo_pais: "1058", ...(c.contato && doc.length === 14 ? { contato: c.contato.slice(0, 100) } : {}), tags: [{ tag: "Orçamento pelo hub" }],
+    cep: dig(c.cep), cidade: end?.cidade || c.cidade || "", codigo_pais: "1058", ...(c.contato && doc.length === 14 ? { contato: c.contato.slice(0, 100) } : {}), tags: [{ tag: "Orçamento pelo hub" }],
   });
   const codigo = String(r.codigo_cliente_omie);
   const linha = { id: `${destino}:${codigo}`, loja: destino, codigo, documento: doc, nome: c.nome.slice(0, 120), email: c.email?.toLowerCase() ?? null,
-    telefones: formasTelefone(c.telefone), cep: dig(c.cep) || null, cidade: c.cidade, uf: null, tags: ["Orçamento pelo hub"], vendedorCodigo: null, vendedorEmail: null, inativo: false, atualizadoEm: new Date() };
+    telefones: formasTelefone(c.telefone), cep: dig(c.cep) || null, cidade: end?.cidade || c.cidade, uf: end?.uf ?? null, tags: ["Orçamento pelo hub"], vendedorCodigo: null, vendedorEmail: null, inativo: false, atualizadoEm: new Date() };
   await db.insert(C).values(linha).onConflictDoNothing();
   return { ...linha, novo: true };
 }

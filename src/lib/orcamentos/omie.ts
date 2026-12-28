@@ -4,6 +4,7 @@ import { db, schema } from "../db";
 import { inArray } from "drizzle-orm";
 import { call } from "../integrations/omie";
 import { omieDaLoja } from "../lojas-server";
+import { completarEnderecoOmie } from "../omie-clientes";
 import { getSetting } from "../settings";
 import { nomeLoja, type LojaId } from "../lojas";
 
@@ -51,6 +52,12 @@ export async function lancarOrcamentoOmie(o: { id: string; numero: number; loja:
     informacoes_adicionais: { codigo_categoria: categoria, codigo_conta_corrente: Number(conta), consumidor_final: "S", enviar_email: "N" },
     observacoes: { obs_venda: [`Orçamento feito pelo hub (${o.canal === "email" ? "e-mail" : "WhatsApp"}), nº interno ${o.numero}.`, v.observacoes].filter(Boolean).join("\n").slice(0, 1000) },
   };
-  const r = await call<{ codigo_pedido?: number; numero_pedido?: string }>(cfg, "produtos/pedido/", d.omie ? "AlterarPedidoVenda" : "IncluirPedido", corpo);
+  const enviar = () => call<{ codigo_pedido?: number; numero_pedido?: string }>(cfg, "produtos/pedido/", d.omie ? "AlterarPedidoVenda" : "IncluirPedido", corpo);
+  let r;
+  try { r = await enviar(); } catch (e) {
+    // Cadastro do cliente sem UF/endereço: completa pelo CEP do orçamento e tenta de novo uma vez.
+    if (!/UF|estado|endere/i.test(e instanceof Error ? e.message : String(e)) || !(await completarEnderecoOmie(o.loja, d.clienteOmie.codigo, d.cep).catch(() => false))) throw e;
+    r = await enviar();
+  }
   return { codigo: String(r.codigo_pedido ?? d.omie?.codigo ?? ""), numero: r.numero_pedido ? String(r.numero_pedido) : d.omie?.numero ?? null, total: v.total };
 }
