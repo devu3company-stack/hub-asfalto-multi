@@ -139,7 +139,7 @@ async function extrair(cfg: ConfigOrcamento, dados: DadosOrcamento, lista: Await
     const produtosTxt = lista.map(({ c, p }, i) => `${i + 1}) id=${p.id} | ${p.descricao} | unidade ${p.unidade ?? "un"}${c.rendimentoM2 ? ` | rende ${c.rendimentoM2} m² por unidade` : ""}`).join("\n");
     const system =
       "Você lê uma conversa (WhatsApp ou e-mail) de um cliente pedindo orçamento e extrai os dados que ELE informou. Não invente nada: o que o cliente não disse fica null.\n" +
-      `Produtos que podem ser orçados (use o id exato; se o cliente responder com o número da lista, use o produto desse número):\n${produtosTxt}\n` +
+      `Produtos que podem ser orçados (use o id exato). O cliente fala o produto com as palavras dele (nome, apelido, marca ou para que vai usar): escolha o produto que corresponde; se ficar entre dois ou mais, ou não corresponder a nenhum, deixe null:\n${produtosTxt}\n` +
       `Dados já anotados: ${JSON.stringify(dados)}. A última pergunta feita foi sobre: ${dados.ultimaPergunta ?? "nada ainda"}.\n` +
       "Campos: produto_id (string|null), quantidade (número de unidades|null), area_m2 (número|null, quando o cliente der a área em vez da quantidade), " +
       "entrega (\"entrega\"|\"retirada\"|null), cep (8 dígitos|null), cidade (string|null), nome (nome da pessoa ou da empresa que vai no orçamento|null), contato (nome da PESSOA que está conversando, quando o orçamento é para uma empresa; nunca o nome da empresa|null), documento (CPF ou CNPJ só dígitos|null), " +
@@ -178,8 +178,9 @@ async function extrair(cfg: ConfigOrcamento, dados: DadosOrcamento, lista: Await
       const n = Number(ult.match(/^\d{1,2}$/)?.[0]);
       if (n >= 1 && n <= lista.length) novo.produtoId = lista[n - 1].p.id;
       if (!novo.produtoId) {
-        const achado = lista.find(({ p }) => p.descricao.toLowerCase().split(/\s+/).filter((w) => w.length > 3).some((w) => ult.includes(w)));
-        if (achado && lista.length === 1) novo.produtoId = achado.p.id;
+        const semAcento = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        const achados = lista.filter(({ p }) => semAcento(p.descricao).split(/[^a-z0-9]+/).filter((w) => w.length > 3).some((w) => semAcento(ult).includes(w)));
+        if (achados.length === 1) novo.produtoId = achados[0].p.id;
       }
       break;
     }
@@ -237,7 +238,7 @@ function proximaPergunta(cfg: ConfigOrcamento, d: DadosOrcamento, rendimento: nu
 function textoPergunta(qual: string, lista: Awaited<ReturnType<typeof produtosDoAgente>>, rendimento: number, unidade: string) {
   switch (qual) {
     case "produto":
-      return `Qual destes produtos você precisa?\n${lista.slice(0, 8).map(({ p }, i) => `${i + 1}) ${p.descricao}`).join("\n")}\n\nÉ só responder com o número.`;
+      return "Qual produto você precisa? Pode me dizer o nome ou para que vai usar que eu te ajudo.";
     case "quantidade":
       return rendimento
         ? `Quantos ${unidade} você precisa? Se preferir, me diga o tamanho da área em m² que eu calculo a quantidade.`
@@ -294,7 +295,7 @@ async function falaNatural(conexaoId: string, chat: string, d: DadosOrcamento, p
 Escreva UMA mensagem de WhatsApp, curta e natural, como um vendedor atencioso (não um formulário):
 1) Primeiro, responda ou comente o que o cliente acabou de dizer. Se ele fez uma pergunta (uso do produto, aplicação, rendimento, entrega, prazo de cura etc.), responda com base nas informações da empresa. Nunca fale preço, valor, desconto, estoque ou valor de frete: isso vai no orçamento em PDF. Prazo de entrega: ${prazo ? `pode dizer "${prazo}" (o vendedor confirma a data)` : "diga que o vendedor confirma junto com o frete"}.
 2) Depois, peça com as suas palavras só esta informação: "${base.replace(/"/g, "'")}".${lista.length ? "\nInclua a lista numerada exatamente como está, uma opção por linha." : ""}
-Não peça outras informações, não cumprimente de novo se a conversa já começou, não use markdown e não passe de 4 frases fora da lista.`;
+Não liste nem enumere os produtos da loja: deixe o cliente dizer o que precisa com as palavras dele (se ele perguntar o que vendemos, cite no máximo 2 ou 3 exemplos numa frase). Não peça outras informações, não cumprimente de novo se a conversa já começou, não use markdown e não passe de 4 frases fora da lista.`;
   const { gerarResposta } = await import("../whatsapp/service");
   const r = await gerarResposta(conexaoId, chat, extra);
   const t = r?.text?.trim();
@@ -425,7 +426,7 @@ export async function continuarOrcamentoEmail(id: string, perguntar: boolean) {
     if (!perguntar) return paraVendedor(`Faltam dados: ${faltando.join(", ")}`, dados);
     if ((dados.perguntas ?? 0) >= 2) return paraVendedor(`O cliente não completou os dados (${faltando.join(", ")})`, dados);
     const unidade = (item?.p.unidade || "unidades").toLowerCase().replace(/^un$/, "unidades").replace(/^sc$/, "sacos");
-    const perguntas = faltando.map((q, i) => `${i + 1}. ${textoPergunta(q, lista, rend, unidade).replace("É só responder com o número.", "Pode responder com o número.")}`);
+    const perguntas = faltando.map((q, i) => `${i + 1}. ${textoPergunta(q, lista, rend, unidade)}`);
     dados.perguntas = (dados.perguntas ?? 0) + 1;
     dados.ultimaPergunta = faltando[0];
     if (faltando.includes("documento")) dados.pediuDocumento = true;

@@ -125,7 +125,7 @@ Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
 
 ### Agente de orçamento (`src/lib/orcamentos/*`, `src/app/(app)/crm/orcamentos`)
 - No WhatsApp (números com IA ligada), quando o cliente pede preço/orçamento (`INTENCAO`) ou já está numa coleta aberta (`orcamentos.status = coletando`, até 48 h), o agente assume antes das automações e da IA comum.
-- Pergunta só o que falta, uma coisa por vez: produto (lista numerada), quantidade ou área em m² (usa o rendimento), entrega ou retirada (só se houver endereço de retirada), CEP, nome + CPF/CNPJ, e-mail (ou "não").
+- Pergunta só o que falta, uma coisa por vez: produto (pergunta aberta, sem listar; o cliente fala o nome ou o uso e a IA acha o produto), quantidade ou área em m² (usa o rendimento), entrega ou retirada (só se houver endereço de retirada), CEP, nome + CPF/CNPJ, e-mail (ou "não").
 - A IA (`extrairJson` em `ai.ts`) só lê as respostas; CEP, CPF/CNPJ e e-mail também são lidos por regra. Preço (`produtos.valorUnit` do Omie), desconto por quantidade (faixas), estoque e frete (`cotar`) são calculados pelo hub.
 - Pendências (sem preço, estoque insuficiente, sem frete, acima do limite, modo "aprovar") → status `aprovacao`; o vendedor envia em CRM › Orçamentos. Sem pendência no modo automático → envia sozinho.
 - Envio: resumo + PDF (`pdf.ts`, pdf-lib, numerado) no WhatsApp e, se o cliente deu e-mail, por SMTP (`enviarEmailDireto`). CRM: cria/atualiza a negociação, valor e etapa "Orçamento enviado".
