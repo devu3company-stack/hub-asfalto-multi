@@ -19,6 +19,7 @@ import { estimarFrete } from "../frete/historico";
 import { precoPraticado } from "../omie-vendas";
 import { gerarPdf, numeroExibido, numeroFormatado, type ClientePdf, type EmpresaPdf, type ProdutoPdf } from "./pdf";
 import { lancarOrcamentoOmie } from "./omie";
+import { recesso } from "../ia-treino";
 import { omieDaLoja } from "../lojas-server";
 import { call } from "../integrations/omie";
 
@@ -339,7 +340,11 @@ export async function continuarOrcamento(id: string, extra: { vendedorId?: strin
       await enviar("Tudo bem! Se precisar de um orçamento depois, é só chamar aqui. 🙂");
       return;
     }
-    if (querHumano || (dados.perguntas ?? 0) >= 20) {
+    const emRecesso = querHumano && (dados.perguntas ?? 0) < 20 ? await recesso() : null;
+    if (emRecesso?.ligado) {
+      // Sem ninguém para assumir: avisa do recesso uma vez e segue o orçamento normalmente.
+      if (!dados.avisouRecesso) { await enviar(emRecesso.mensagem); dados.avisouRecesso = true; }
+    } else if (querHumano || (dados.perguntas ?? 0) >= 20) {
       await db.update(O).set({ status: "aprovacao", dados, pendencias: ["O cliente pediu atendimento de uma pessoa"], updatedAt: new Date() }).where(eq(O.id, id));
       await enviar("Certo! Vou pedir para um vendedor continuar seu atendimento por aqui. 🙂");
       await setAiPaused(o.chat, true, o.conexaoId);

@@ -2,7 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { audit, requireModule } from "@/lib/auth";
 import { setSetting } from "@/lib/settings";
-import { moverItem, removerItem, salvarItem, salvarTempoResposta } from "@/lib/ia-treino";
+import { moverItem, removerItem, salvarItem, salvarRecesso, salvarTempoResposta } from "@/lib/ia-treino";
 import { testarIA } from "@/lib/whatsapp/service";
 
 type Estado = { ok: boolean; message: string } | undefined;
@@ -61,4 +61,15 @@ export async function salvarTempo(_p: Estado, form: FormData): Promise<Estado> {
   await audit(u.id, "ia.tempo", `${esperaSeg}s`);
   revalidatePath("/ia");
   return { ok: true, message: "Tempo de resposta salvo." };
+}
+
+export async function salvarRecessoIA(_p: Estado, form: FormData): Promise<Estado> {
+  const u = await requireModule("ia", "edit");
+  const mensagem = String(form.get("mensagem") ?? "").trim().slice(0, 600);
+  const ligado = form.get("ligado") === "1";
+  if (ligado && mensagem.length < 10) return { ok: false, message: "Escreva a mensagem do recesso." };
+  await salvarRecesso({ ligado, mensagem });
+  await audit(u.id, "ia.recesso", ligado ? "ligado" : "desligado");
+  revalidatePath("/ia");
+  return { ok: true, message: ligado ? "Recesso ligado." : "Recesso desligado: quem pedir uma pessoa volta a ser passado para a equipe." };
 }

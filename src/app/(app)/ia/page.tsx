@@ -5,10 +5,10 @@ import { can } from "@/lib/permissions";
 import { db, schema } from "@/lib/db";
 import { getSetting } from "@/lib/settings";
 import { AI_LABELS, type AiProvider } from "@/lib/ai";
-import { LIMITE_CONHECIMENTO, listarConhecimento, tempoResposta } from "@/lib/ia-treino";
+import { LIMITE_CONHECIMENTO, listarConhecimento, recesso, tempoResposta } from "@/lib/ia-treino";
 import { PageHeader, Badge } from "@/components/ui";
 import ActionForm from "@/components/ActionForm";
-import { excluirConhecimento, moverConhecimento, salvarConhecimento, salvarInstrucoes, salvarTempo } from "./actions";
+import { excluirConhecimento, moverConhecimento, salvarConhecimento, salvarInstrucoes, salvarRecessoIA, salvarTempo } from "./actions";
 import Testar from "./Testar";
 
 export const dynamic = "force-dynamic";
@@ -18,10 +18,11 @@ const SUGESTOES = ["Formas de pagamento", "Área e prazo de entrega", "Como apli
 export default async function TreinamentoIA() {
   const user = await requireModule("ia");
   const editor = can(user.role, "ia", "edit");
-  const [instrucoes, provedor, itens, [pdfs], tempo] = await Promise.all([
+  const [instrucoes, provedor, itens, [pdfs], tempo, rec] = await Promise.all([
     getSetting("ia.instrucoes"), getSetting("ia.provedor"), listarConhecimento(),
     db.select({ n: count() }).from(schema.manuais).where(eq(schema.manuais.usarNaIA, true)),
     tempoResposta(),
+    recesso(),
   ]);
   const usado = itens.filter((x) => x.ativo).reduce((s, x) => s + x.titulo.length + x.texto.length + 8, 0);
   const pct = Math.min(100, Math.round((usado / LIMITE_CONHECIMENTO) * 100));
@@ -87,6 +88,23 @@ export default async function TreinamentoIA() {
           </ActionForm>
         ) : <p className="text-sm">Espera {tempo.esperaSeg} s antes de responder{tempo.digitar ? ` e até ${tempo.maxDigitarSeg} s de digitação` : ""}.</p>}
         <p className="text-xs text-graphite-muted">Exemplo com o que está salvo: uma resposta de 300 letras sai em cerca de {tempo.esperaSeg + (tempo.digitar ? Math.min(tempo.maxDigitarSeg, 50) : 0)} segundos.</p>
+      </section>
+
+      <section id="recesso" className="card flex flex-col gap-3 scroll-mt-20">
+        <h2 className="font-display font-bold text-lg">Recesso</h2>
+        <p className="text-sm text-graphite">Com o recesso ligado, quem pedir para falar com uma pessoa recebe esta mensagem e a IA continua atendendo (a conversa não é passada para a equipe). Desligue quando a equipe voltar.</p>
+        {editor ? (
+          <ActionForm action={salvarRecessoIA} label="Salvar recesso" className="flex flex-col gap-3">
+            <label className="flex items-center gap-2 text-sm min-h-[44px]">
+              <input type="checkbox" name="ligado" value="1" defaultChecked={rec.ligado} className="w-5 h-5 accent-[#E87722]" />
+              Estamos de recesso
+            </label>
+            <div>
+              <label htmlFor="mensagemRecesso" className="label">Mensagem para quem pedir uma pessoa</label>
+              <textarea id="mensagemRecesso" name="mensagem" rows={3} maxLength={600} defaultValue={rec.mensagem} className="input h-auto py-3 text-sm" />
+            </div>
+          </ActionForm>
+        ) : <p className="text-sm">{rec.ligado ? `Recesso ligado: "${rec.mensagem}"` : "Recesso desligado."}</p>}
       </section>
 
       <section id="conhecimento" className="card flex flex-col gap-4 scroll-mt-20">

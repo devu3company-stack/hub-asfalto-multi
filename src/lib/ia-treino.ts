@@ -67,3 +67,15 @@ export async function salvarTempoResposta(t: TempoResposta) { await setSetting("
 export function segundosDigitando(t: TempoResposta, texto: string) {
   return t.digitar ? Math.min(t.maxDigitarSeg, Math.round(texto.length / 6)) : 0;
 }
+
+/** Recesso: sem pessoas para atender. Quem pedir atendente recebe esta mensagem e a IA continua ajudando (não pausa). */
+export type Recesso = { ligado: boolean; mensagem: string };
+export const RECESSO_PADRAO = "No momento nossa equipe está de recesso de fim de ano, então não tenho uma pessoa disponível para te atender agora. Mas eu continuo te ajudando por aqui e já consigo montar o seu orçamento!";
+export async function recesso(): Promise<Recesso> {
+  try {
+    const v = JSON.parse((await getSetting("ia.recesso")) || "null") as Partial<Recesso> | null;
+    if (!v) return { ligado: true, mensagem: RECESSO_PADRAO }; // pedido do Jesimiel (30/12/2026): já começa ligado
+    return { ligado: Boolean(v.ligado), mensagem: v.mensagem?.trim() || RECESSO_PADRAO };
+  } catch { return { ligado: false, mensagem: RECESSO_PADRAO }; }
+}
+export async function salvarRecesso(r: Recesso) { await setSetting("ia.recesso", JSON.stringify(r)); }

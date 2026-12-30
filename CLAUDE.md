@@ -108,6 +108,7 @@ Para checar antes de subir: `npx tsc --noEmit -p .` e `npx next lint --dir src`.
   - Fotos, arquivos, vídeo e áudio gravado (ffmpeg em `midia.ts`).
   - Tela cheia, com as configurações em `/whatsapp/config`.
   - IA por número (`iaLigada`) e IA pausada por conversa.
+  - **Recesso** (`ia.recesso`, tela Treinamento da IA; sem setting = ligado, pedido de 30/12/2026): quem pede uma pessoa recebe a mensagem do recesso e a IA segue atendendo (não pausa; o agente de orçamento avisa uma vez e continua). Desligar quando a equipe voltar.
 - Atendimento (`atendimento.ts`):
   - Mensagem fora do expediente.
   - Finalizar conversa com pesquisa NPS de 0 a 10 (NPS = promotores 9–10 menos detratores 0–6).

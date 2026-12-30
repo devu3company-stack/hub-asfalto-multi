@@ -6,7 +6,7 @@ import { getConfig } from "../integrations/store";
 import { getSetting } from "../settings";
 import { AI_PROVIDERS, replyAsAgent, type AiProvider } from "../ai";
 import { qrSend } from "./gateway";
-import { conhecimentoParaIA, segundosDigitando, tempoResposta } from "@/lib/ia-treino";
+import { conhecimentoParaIA, segundosDigitando, tempoResposta, recesso } from "@/lib/ia-treino";
 import { contextoIA } from "../ia-contexto";
 import { oficialSend } from "./oficial";
 import { enviarModelo, modeloAprovado, type EnvioModelo } from "./modelos-meta";
@@ -198,7 +198,11 @@ export async function gerarResposta(conexaoId: string, chat: string, extra = "")
     ? "\n\nIMPORTANTE: nunca informe preço, valor, desconto, estoque ou valor de frete, nem confirme valores de orçamentos. Se o cliente quiser preço, orçamento ou comprar, peça qual produto e quantos ele precisa: o orçamento é montado pelo sistema." +
       (agente.prazoEntrega ? ` Prazo de entrega que você pode informar: ${agente.prazoEntrega} (o vendedor confirma a data).` : " Sobre prazo de entrega, diga que o vendedor confirma junto com o frete.")
     : "";
-  return replyAsAgent(provider, cfg, instructions + conhecimento + contexto + regraAgente + (extra ? `\n\n${extra}` : ""), history);
+  const rec = await recesso();
+  const regraRecesso = rec.ligado
+    ? `\n\nRECESSO: a equipe está de recesso e não há pessoas para atender agora. Se o cliente pedir para falar com uma pessoa, atendente ou vendedor, diga com as suas palavras: "${rec.mensagem.replace(/"/g, "'")}" e continue ajudando você mesma. Não passe a conversa para uma pessoa.`
+    : "";
+  return replyAsAgent(provider, cfg, instructions + conhecimento + contexto + regraAgente + regraRecesso + (extra ? `\n\n${extra}` : ""), history);
 }
 
 /** Texto que a IA responderia, sem enviar (para o vendedor aprovar). */
@@ -211,8 +215,9 @@ export async function responderComIA(chat: string, conexaoId?: string | null) {
   const cx = await conexaoPara(chat, { conexaoId });
   const a = await gerarResposta(cx, chat);
   if (!a?.text) return false;
-  await sendMessage(chat, a.text, "ia", { conexao: cx });
-  if (a.handoff) await setAiPaused(chat, true, cx);
+  const rec1 = a.handoff ? await recesso() : null;
+  await sendMessage(chat, rec1?.ligado ? rec1.mensagem : a.text, "ia", { conexao: cx });
+  if (a.handoff && !rec1?.ligado) await setAiPaused(chat, true, cx);
   return true;
 }
 
@@ -238,8 +243,10 @@ async function replyWithAI(conexaoId: string, chat: string, mensagemId?: string)
     const depois = await db.query.waMessages.findFirst({ where: and(eq(M.conexaoId, conexaoId), eq(M.chat, chat)), orderBy: desc(M.createdAt) });
     if (!depois || depois.id !== last.id) return;
   }
-  await sendMessage(chat, answer.text, "ia", { conexao: conexaoId });
-  if (answer.handoff) await setAiPaused(chat, true, conexaoId);
+  // Em recesso não há quem assuma: manda o aviso e a IA segue atendendo.
+  const rec2 = answer.handoff ? await recesso() : null;
+  await sendMessage(chat, rec2?.ligado ? rec2.mensagem : answer.text, "ia", { conexao: conexaoId });
+  if (answer.handoff && !rec2?.ligado) await setAiPaused(chat, true, conexaoId);
 }
 
 /** Tela "Treinamento da IA": responde uma pergunta de teste como se fosse um cliente, sem enviar nada. */

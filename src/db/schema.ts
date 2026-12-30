@@ -785,7 +785,7 @@ export type DadosOrcamento = {
   /** Cliente cadastrado no Omie por este orçamento; já pediu o CPF/CNPJ uma vez. */
   clienteNovo?: boolean; pediuDocumento?: boolean; pediuContato?: boolean;
   /** Cliente novo: já conhece/já usou o produto? (perguntado uma vez) */
-  conhece?: boolean | null; pediuConhece?: boolean;
+  conhece?: boolean | null; pediuConhece?: boolean; avisouRecesso?: boolean;
   /** Frete aproximado pelo histórico (não entra no total) e de onde veio. */
   freteEstimado?: number | null; regraFrete?: string | null;
   /** De onde veio o preço (tabela, último preço do cliente, mediana do histórico) — só para a equipe. */
